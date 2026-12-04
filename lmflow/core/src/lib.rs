@@ -100,6 +100,7 @@ pub mod executor;
 mod expand;
 pub mod ffi;
 pub mod graph;
+mod invocation;
 pub mod kernel;
 pub mod kernel_api;
 pub mod kernel_runner;

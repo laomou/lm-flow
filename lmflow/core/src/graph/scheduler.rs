@@ -763,10 +763,7 @@ impl GraphInner {
                         ),
                     );
                 }
-                if rc != 0 {
-                    let e = unsafe { node.ctx_slot(slot) }.take_error(rc);
-                    self.on_node_error(n, slot, e)
-                } else if let Err(e) = self.check_output_types(n, slot) {
+                if let Err(e) = self.finish_callback(n, slot, rc) {
                     self.on_node_error(n, slot, e)
                 } else {
                     if self.basic_stats() {
@@ -927,98 +924,15 @@ impl GraphInner {
     /// 契约声明的输入类型校验。类型不符宁可报错,也不让算子按错误类型解读内存。
     pub(super) fn check_input_types(&self, n: NodeId, slot: usize) -> Result<()> {
         let node = &self.nodes[n];
-        let ctx = unsafe { node.ctx_slot(slot) };
-        for (port, &want) in node.input_types.iter().enumerate() {
-            let Some(pkt) = ctx.inputs.get(port).and_then(|s| s.as_ref()) else {
-                continue;
-            };
-            if pkt.is_empty() {
-                continue; // 空包(时间戳边界)不参与类型校验
-            }
-            let got = pkt.type_id();
-
-            crate::packet::validate_type_id(got).map_err(|error| {
-                Error::Kernel(format!(
-                    "[{}] input port `{}` carries an invalid type: {error}",
-                    node.name,
-                    node.in_ports.name(port).unwrap_or("?"),
-                ))
-            })?;
-
-            if want == 0 {
-                continue; // 未声明类型 = 接受任意
-            }
-            if got != want {
-                // `got == NONE` 是一个**有明确出路**的特例,但出路取决于包是谁造的 ——
-                // 按 payload 形态分别给建议,否则会把 Rust API 推给 C/C++ 宿主(或反之)。
-                // NONE 的来源不止一个:`Packet::new`(Native)、`from_foreign(.., 0, ..)`、
-                // 以及 C ABI 侧 type_id 填 0 的自建包(Foreign)。
-                let hint = if got == crate::packet::type_id::NONE {
-                    match pkt.payload() {
-                        Some(crate::packet::Payload::Foreign(_)) => {
-                            " (the packet carries no declared type: its type_id is \
-                             LMFLOW_TYPE_NONE, which means \"skip type checking\"; set a real \
-                             LMFLOW_TYPE_* on the packet you submit, or declare this port as \
-                             any-type)"
-                        }
-                        // Native = Rust 原生 payload,只可能来自 Rust 宿主
-                        _ => {
-                            " (the packet carries no declared type because its payload is \
-                             Rust-native, e.g. built with `Packet::new`; use \
-                             `Packet::from_i64` / `from_f64` / `from_builtin` for built-in \
-                             payloads, implement `InteropType` and use `Packet::from_interop` \
-                             for a custom type, or use unsafe `Packet::new_interop` only after \
-                             manually proving the ABI layout)"
-                        }
-                    }
-                } else {
-                    ""
-                };
-                return Err(Error::Kernel(format!(
-                    "[{}] input port `{}` type mismatch: contract declares {}, actual {}{}",
-                    node.name,
-                    node.in_ports.name(port).unwrap_or("?"),
-                    crate::packet::type_name(want),
-                    crate::packet::type_name(got),
-                    hint,
-                )));
-            }
-        }
-        Ok(())
+        crate::invocation::check_inputs(unsafe { node.ctx_slot(slot) }, &node.input_types)
     }
 
     /// 算子暂存输出的类型校验。必须在离开回调后、派发前统一做,因为 C/C++/Python 的
     /// `emit` ABI 是 `void`:不能依赖算子检查返回值。放在这里也能覆盖源节点、图输出、
     /// `close` 产出以及所有语言的算子。
-    pub(super) fn check_output_types(&self, n: NodeId, slot: usize) -> Result<()> {
+    pub(super) fn finish_callback(&self, n: NodeId, slot: usize, status: i32) -> Result<()> {
         let node = &self.nodes[n];
-        let ctx = unsafe { node.ctx_slot(slot) };
-        for (port, packets) in ctx.staging.iter().enumerate() {
-            let want = node.output_types[port];
-            for pkt in packets {
-                if pkt.is_empty() {
-                    continue;
-                }
-                let got = pkt.type_id();
-                crate::packet::validate_type_id(got).map_err(|error| {
-                    Error::Kernel(format!(
-                        "[{}] output port `{}` carries an invalid type: {error}",
-                        node.name,
-                        node.out_ports.name(port).unwrap_or("?"),
-                    ))
-                })?;
-                if want != crate::packet::type_id::NONE && got != want {
-                    return Err(Error::Kernel(format!(
-                        "[{}] output port `{}` type mismatch: contract declares {}, actual {}",
-                        node.name,
-                        node.out_ports.name(port).unwrap_or("?"),
-                        crate::packet::type_name(want),
-                        crate::packet::type_name(got),
-                    )));
-                }
-            }
-        }
-        Ok(())
+        crate::invocation::finish(unsafe { node.ctx_slot(slot) }, &node.output_types, status)
     }
 
     /// 把时间戳边界推给某条边的所有消费者,并重扫其就绪性。

@@ -108,7 +108,7 @@ pub unsafe extern "C" fn lmflow_kernel_runner_process(
         };
         match handle
             .runner
-            .process_pending(crate::timestamp::Timestamp(timestamp))
+            .process_pending_queued(crate::timestamp::Timestamp(timestamp))
         {
             Ok(_) => code::OK,
             Err(error) => fail(error),
@@ -145,7 +145,7 @@ pub unsafe extern "C" fn lmflow_kernel_runner_close(p: *mut LMFlowKernelRunner) 
         let Some(handle) = runner_ref(p) else {
             return fail(Error::InvalidArg("kernel runner handle is null".into()));
         };
-        match handle.runner.close() {
+        match handle.runner.close_queued() {
             Ok(_) => code::OK,
             Err(error) => fail(error),
         }

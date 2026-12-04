@@ -62,13 +62,7 @@ impl GraphInner {
             ctx.input_ts = Timestamp::done();
         }
         let rc = self.call_kernel(n, 0, KernelPhase::Close);
-        if rc != 0 {
-            let ctx = unsafe { node.ctx_slot(0) };
-            let e = ctx.take_error(rc);
-            ctx.discard_staging();
-            self.shared.record_error(e);
-        } else if let Err(e) = self.check_output_types(n, 0) {
-            unsafe { node.ctx_slot(0) }.discard_staging();
+        if let Err(e) = self.finish_callback(n, 0, rc) {
             self.shared.record_error(e);
         } else {
             match self.flush_staging(n, 0) {
@@ -258,16 +252,11 @@ impl GraphInner {
                 continue; // reset 后重跑:算子实例与其 open 状态都保留,不再 open
             }
             let rc = self.call_kernel(i, 0, KernelPhase::Open);
-            if rc != 0 {
-                let e = unsafe { node.ctx_slot(0) }.take_error(rc);
-                for node in &self.nodes {
-                    unsafe { node.ctx_slot(0) }.discard_staging();
-                }
-                self.shared.record_error(e.clone());
-                return Err(e);
+            // A successful Open callback needs Close even if output validation fails.
+            if rc == 0 {
+                node.sched.lock().expect("scheduler lock poisoned").opened = true;
             }
-            node.sched.lock().expect("scheduler lock poisoned").opened = true;
-            if let Err(e) = self.check_output_types(i, 0) {
+            if let Err(e) = self.finish_callback(i, 0, rc) {
                 for node in &self.nodes {
                     unsafe { node.ctx_slot(0) }.discard_staging();
                 }
