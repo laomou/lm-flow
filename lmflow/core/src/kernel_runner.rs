@@ -3,12 +3,10 @@
 //! Unlike [`crate::Graph`], this harness does not parse YAML or create an executor.
 //! It drives one registered kernel directly through its contract and lifecycle.
 //!
-//! Prefer the queue-only methods when consuming output with `try_output`: they
-//! move packets into the queue without retaining another payload reference. The
-//! legacy `process`, `process_pending` and `close` methods both return output and
-//! queue clones, so holding their result may force copy-on-write after draining.
+//! All lifecycle methods move output into the queue without retaining another
+//! payload reference. Read Open, Process and Close output through `try_output`;
+//! `process`, `process_pending` and `close` return only `Result<()>`.
 //!
-//! `Open` output is queued automatically; `close_queued` queues any tail output.
 //! Contract validation and callback-output validation match Graph, including on
 //! any-type ports. Missing side packets can be supplied before retrying Open;
 //! callback and output-validation failures in Open remain sticky.
@@ -17,8 +15,8 @@
 //! use lmflow::{KernelRunner, Packet, Result, Timestamp};
 //!
 //! fn run_one(runner: &mut KernelRunner, input: Packet) -> Result<Vec<Packet>> {
-//!     runner.process_queued(vec![Some(input)], Timestamp(0))?;
-//!     runner.close_queued()?;
+//!     runner.process(vec![Some(input)], Timestamp(0))?;
+//!     runner.close()?;
 //!     let mut output = Vec::new();
 //!     while let Some(packet) = runner.try_output(0)? {
 //!         output.push(packet);
@@ -156,31 +154,9 @@ impl KernelRunner {
         Ok(())
     }
 
-    /// Compatibility path: returns this invocation's outputs AND queues clones.
-    /// Retaining the return value keeps payloads shared after draining the queue.
-    /// Prefer [`Self::process_queued`] to avoid these extra shared payload references.
-    pub fn process(
-        &mut self,
-        inputs: Vec<Option<Packet>>,
-        timestamp: Timestamp,
-    ) -> Result<Vec<Vec<Packet>>> {
-        self.process_staged(inputs, timestamp)?;
-        Ok(self.collect_staging())
-    }
-
     /// Process inputs and move output into the queue without retaining a second
     /// packet reference. Read Open, Process and Close output via [Self::try_output].
-    pub fn process_queued(
-        &mut self,
-        inputs: Vec<Option<Packet>>,
-        timestamp: Timestamp,
-    ) -> Result<()> {
-        self.process_staged(inputs, timestamp)?;
-        self.enqueue_staging();
-        Ok(())
-    }
-
-    fn process_staged(&mut self, inputs: Vec<Option<Packet>>, timestamp: Timestamp) -> Result<()> {
+    pub fn process(&mut self, inputs: Vec<Option<Packet>>, timestamp: Timestamp) -> Result<()> {
         self.open()?;
         if inputs.len() != self.context.inputs.len() {
             return Err(Error::InvalidArg(format!(
@@ -220,7 +196,9 @@ impl KernelRunner {
         // Input borrows end with the callback, including error paths. Keeping
         // them here pins consumed payloads and forces CoW on forwarded output.
         self.context.clear_inputs();
-        crate::invocation::finish(&mut self.context, &self.contract.output_types, status)
+        crate::invocation::finish(&mut self.context, &self.contract.output_types, status)?;
+        self.enqueue_staging();
+        Ok(())
     }
 
     pub fn add_input(&mut self, port: usize, packet: Packet) -> Result<()> {
@@ -237,19 +215,11 @@ impl KernelRunner {
         Ok(())
     }
 
-    /// Compatibility path with the same duplicated output ownership as [Self::process].
-    pub fn process_pending(&mut self, timestamp: Timestamp) -> Result<Vec<Vec<Packet>>> {
-        let inputs = std::mem::take(&mut self.pending_inputs);
-        let result = self.process(inputs, timestamp);
-        self.pending_inputs = (0..self.context.inputs.len()).map(|_| None).collect();
-        result
-    }
-
     /// Consume pending input slots and move output into the queue only.
     /// Pending inputs are released even when Open or Process fails.
-    pub fn process_pending_queued(&mut self, timestamp: Timestamp) -> Result<()> {
+    pub fn process_pending(&mut self, timestamp: Timestamp) -> Result<()> {
         let inputs = std::mem::take(&mut self.pending_inputs);
-        let result = self.process_queued(inputs, timestamp);
+        let result = self.process(inputs, timestamp);
         self.pending_inputs = (0..self.context.inputs.len()).map(|_| None).collect();
         result
     }
@@ -264,21 +234,8 @@ impl KernelRunner {
     /// Close with the same `Done` activation timestamp used by Graph, collecting
     /// any tail output carrying an explicit legal stream timestamp.
     /// Pending, unprocessed inputs are discarded; completed output remains readable.
-    /// Like [Self::process], returns tail output AND queues clones for compatibility.
-    /// Prefer [Self::close_queued] when consuming output exclusively through the queue.
-    pub fn close(&mut self) -> Result<Vec<Vec<Packet>>> {
-        self.close_staged()?;
-        Ok(self.collect_staging())
-    }
-
-    /// Close and move tail output into the queue without cloning packets.
-    pub fn close_queued(&mut self) -> Result<()> {
-        self.close_staged()?;
-        self.enqueue_staging();
-        Ok(())
-    }
-
-    fn close_staged(&mut self) -> Result<()> {
+    /// Tail output is moved into the queue and read via [Self::try_output].
+    pub fn close(&mut self) -> Result<()> {
         // Discard inputs for an invocation that never ran, including before
         // Open and on Close errors. Preserve slots for the next session.
         self.pending_inputs.fill(None);
@@ -301,7 +258,9 @@ impl KernelRunner {
             self.context.discard_staging();
             return Err(error.clone());
         }
-        crate::invocation::finish(&mut self.context, &self.contract.output_types, status)
+        crate::invocation::finish(&mut self.context, &self.contract.output_types, status)?;
+        self.enqueue_staging();
+        Ok(())
     }
 
     fn enqueue_staging(&mut self) {
@@ -309,16 +268,10 @@ impl KernelRunner {
             output.extend(staged.drain(..));
         }
     }
-
-    fn collect_staging(&mut self) -> Vec<Vec<Packet>> {
-        let returned = self.context.staging.clone();
-        self.enqueue_staging();
-        returned
-    }
 }
 
 impl Drop for KernelRunner {
     fn drop(&mut self) {
-        let _ = self.close_queued();
+        let _ = self.close();
     }
 }

@@ -1,4 +1,4 @@
-use lmflow::packet::{Builtin, Payload};
+use lmflow::packet::Builtin;
 use lmflow::{register_kernel, Kernel, KernelContract, KernelCtx, KernelRunner, Packet, Timestamp};
 use std::sync::{Arc, Once};
 
@@ -58,7 +58,7 @@ fn run_release_case(mode: i64) {
         let weak = Arc::downgrade(&payload);
         let result = runner.process(vec![Some(Packet::new(payload))], Timestamp(timestamp));
         if mode == 0 {
-            assert!(result.unwrap()[0].is_empty());
+            result.unwrap();
         } else {
             let error = result.unwrap_err().to_string();
             let expected = if mode == 1 {
@@ -97,11 +97,9 @@ fn queue_only_forwarding_is_exclusive_for_direct_and_pending_inputs() {
         let input = Packet::from_builtin(Builtin::Bytes(bytes));
         if pending {
             runner.add_input(0, input).unwrap();
-            runner.process_pending_queued(Timestamp(0)).unwrap();
+            runner.process_pending(Timestamp(0)).unwrap();
         } else {
-            runner
-                .process_queued(vec![Some(input)], Timestamp(0))
-                .unwrap();
+            runner.process(vec![Some(input)], Timestamp(0)).unwrap();
         }
         let mut output = runner.try_output(0).unwrap().unwrap();
         assert!(runner.try_output(0).unwrap().is_none());
@@ -115,7 +113,7 @@ fn queue_only_forwarding_is_exclusive_for_direct_and_pending_inputs() {
             "queue-only forwarding must not copy"
         );
         bytes[0] = 9;
-        runner.close_queued().unwrap();
+        runner.close().unwrap();
     }
 }
 
@@ -124,10 +122,10 @@ fn queue_only_outputs_cover_open_process_and_close_in_order() {
     register();
     let mut runner = KernelRunner::new("LifetimeOutput", 1, 1).unwrap();
     runner
-        .process_queued(vec![Some(Packet::from_i64(2))], Timestamp(1))
+        .process(vec![Some(Packet::from_i64(2))], Timestamp(1))
         .unwrap();
-    runner.close_queued().unwrap();
-    runner.close_queued().unwrap();
+    runner.close().unwrap();
+    runner.close().unwrap();
     for value in 1..=3 {
         let packet = runner.try_output(0).unwrap().unwrap();
         assert_eq!(packet.as_i64(), Some(value));
@@ -148,40 +146,9 @@ fn queue_only_failure_releases_pending_input_and_partial_output() {
             let payload = Arc::new(vec![0u8; 1024]);
             let weak = Arc::downgrade(&payload);
             runner.add_input(0, Packet::new(payload)).unwrap();
-            assert!(runner.process_pending_queued(Timestamp(timestamp)).is_err());
+            assert!(runner.process_pending(Timestamp(timestamp)).is_err());
             assert!(runner.try_output(0).unwrap().is_none());
             assert!(weak.upgrade().is_none());
         }
     }
-}
-
-#[test]
-fn drained_forwarded_output_is_exclusive_and_mutates_without_copying() {
-    register();
-    let mut runner = KernelRunner::new("LifetimeForward", 1, 1).unwrap();
-    let bytes = vec![7u8; 1024];
-    let address = bytes.as_ptr();
-    runner
-        .add_input(0, Packet::from_builtin(Builtin::Bytes(bytes)))
-        .unwrap();
-    let returned = runner.process_pending(Timestamp(0)).unwrap();
-    assert_eq!(returned[0].len(), 1);
-    let mut output = runner.try_output(0).unwrap().unwrap();
-    assert!(runner.try_output(0).unwrap().is_none());
-    assert_eq!(
-        output.ref_count(),
-        2,
-        "legacy return and queue share ownership"
-    );
-    drop(returned);
-    assert_eq!(output.ref_count(), 1, "the caller is now the only owner");
-    assert!(
-        matches!(output.payload(), Some(Payload::Builtin(Builtin::Bytes(bytes))) if bytes[0] == 7)
-    );
-    let Builtin::Bytes(bytes) = output.make_mutable_builtin().unwrap() else {
-        panic!("expected bytes");
-    };
-    assert_eq!(bytes.as_ptr(), address, "write must not copy the buffer");
-    bytes[0] = 9;
-    assert_eq!(bytes[0], 9);
 }
