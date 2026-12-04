@@ -45,6 +45,7 @@
       "properties": {
         "name": { "type": "string" },
         "kernel": { "type": "string" },
+        "block": { "type": "array", "items": { "$ref": "#/$defs/node" }, "minItems": 1 },
         "type": { "type": "string" },
         "input_ports": { "type": "array", "items": { "type": "string" } },
         "output_ports": { "type": "array", "items": { "type": "string" } },

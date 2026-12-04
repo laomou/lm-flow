@@ -37,7 +37,7 @@ lm-flow/
 │   │   └── src/ · tests/ · benches/
 │   ├── include/lmflow/        核心公共头 —— flow.h · flow.hpp · flow_platform_log.hpp
 │   ├── adapters/opencv/       可选 OpenCV adapter —— <lmflow/opencv.hpp> · lmflow::opencv
-│   ├── cpp/                   C++ 侧(非引擎)—— kernels/(18 个内置算子)· abi_assert.cc · tests/
+│   ├── cpp/                   C++ 侧(非引擎)—— kernels/(20 个内置算子)· abi_assert.cc · tests/
 │   ├── python/                pybind11 绑定(src/)+ lmflow 包 + CMakeLists
 │   └── examples/              每个示例是独立工程:examples/<lang>/<name>/
 │       ├── cpp/               hello_world/、custom_type/(find_package 或从源码构建)
@@ -91,7 +91,7 @@ register_kernel::<Double>("Double")?;          // 建图前注册
 let g = Graph::from_yaml(yaml)?;
 ```
 
-发布出去的 crate 是**纯 Rust 引擎**；18 个官方 C++ kernels 是独立 CMake 组件，
+发布出去的 crate 是**纯 Rust 引擎**；20 个官方 C++ kernels 是独立 CMake 组件，
 core crate 永远不会编译它们。
 
 如需对单个算子做单元测试，可使用 Rust 的 `KernelRunner`、
@@ -239,7 +239,7 @@ cmake --install build --prefix /opt/lmflow   # → headers + lib + lib/cmake/lmf
 
 - `LMFLOW_BUILD_SHARED_LIBS=ON`（默认）：安装纯 core 的 `liblmflow_core.so` 和完整的 `liblmflow.so`。
 - `LMFLOW_BUILD_SHARED_LIBS=OFF`：静态目标由 `liblmflow_core.a` 与可选的 `liblmflow_kernels.a` 组成。
-- `LMFLOW_BUILD_KERNELS=ON`（默认）：`lmflow::lmflow` 包含 18 个官方 C++ kernels。
+- `LMFLOW_BUILD_KERNELS=ON`（默认）：`lmflow::lmflow` 包含 20 个官方 C++ kernels。
 - `LMFLOW_BUILD_KERNELS=OFF`：只构建纯 Rust 引擎，不包含捆绑的 C++ 算子。
 
 消费者按边界选择：

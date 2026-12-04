@@ -110,11 +110,18 @@ fn inline(
         let outputs = remap_ports(&n.output_ports, prefix, rename)
             .map_err(|error| error.context(format!("{node_path}.output_ports")))?;
 
+        if n.block.is_some() && (!n.kernel.is_empty() || !n.r#type.is_empty()) {
+            return Err(Error::InvalidArg(format!(
+                "{node_path}: node `{}` must declare exactly one of `kernel`, `block`, or `type`",
+                node_who(n, prefix)
+            )));
+        }
+
         if n.r#type.is_empty() {
-            // 算子节点:必须有 kernel。拷贝一份、换名字 + 端口名。
-            if n.kernel.is_empty() {
+            // 原子 kernel 或手动 block 节点:拷贝一份、换名字 + 端口名。
+            if n.kernel.is_empty() && n.block.is_none() {
                 return Err(Error::InvalidArg(format!(
-                    "{node_path}: node `{}` has neither `kernel` nor `type` -- one is required",
+                    "{node_path}: node `{}` has none of `kernel`, `block`, or `type`",
                     node_who(n, prefix)
                 )));
             }
@@ -130,6 +137,18 @@ fn inline(
             }
             nn.input_ports = inputs;
             nn.output_ports = outputs;
+            if let Some(block) = &mut nn.block {
+                for (inner_index, inner) in block.iter_mut().enumerate() {
+                    inner.input_ports =
+                        remap_ports(&inner.input_ports, prefix, rename).map_err(|error| {
+                            error.context(format!("{node_path}.block[{inner_index}].input_ports"))
+                        })?;
+                    inner.output_ports =
+                        remap_ports(&inner.output_ports, prefix, rename).map_err(|error| {
+                            error.context(format!("{node_path}.block[{inner_index}].output_ports"))
+                        })?;
+                }
+            }
             nn.r#type = String::new();
             // back_edges 是输入口名,随端口名一并重映射(边界 → 外部边名 / 内部 → 命名空间前缀)。
             nn.back_edges = n
