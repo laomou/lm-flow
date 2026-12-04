@@ -1476,7 +1476,20 @@ output_ports: [out]
         g.close()  # 显式关图;句柄仍在手上
         with self.assertRaises(Exception):
             inp.send(1, ts=0)  # 必须安全报「已关闭」,而不是崩溃/挂死
-        self.assertIsNone(poller.try_next(), "poller on a terminated graph safely returns None")
+        # Closing an unfinished graph cancels it. The retained handle stays safe and
+        # reports cancellation rather than pretending the graph completed normally.
+        with self.assertRaisesRegex(RuntimeError, "cancelled"):
+            poller.try_next()
+
+    def test_poller_on_completed_graph_returns_none(self):
+        with graph(one_node("TDouble")) as g:
+            poller = g.add_poller("out")
+            g.start()
+            g.input("in").send(5, ts=0)
+            g.close_all_inputs()
+            g.wait_done(timeout=5.0)
+            self.assertEqual(poller.try_next().as_int(), 10)
+            self.assertIsNone(poller.try_next())
 
 
 class TestIntrospection(unittest.TestCase):

@@ -518,7 +518,7 @@ class Graph:
         self.close()
 
     def close(self) -> None:
-        """Stop the graph and release resources. Idempotent."""
+        """Stop the graph and release resources. Cancels unfinished work; idempotent."""
         if not self._closed:
             self._closed = True
             if self._async_driver is not None:
