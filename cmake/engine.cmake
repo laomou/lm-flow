@@ -46,7 +46,8 @@ target_include_directories(lmflow_core_static INTERFACE
   "$<INSTALL_INTERFACE:include>")
 target_link_libraries(lmflow_core_static INTERFACE Threads::Threads)
 if(WIN32)
-  target_link_libraries(lmflow_core_static INTERFACE kernel32 ntdll userenv ws2_32 dbghelp)
+  # Rust std uses WaitOnAddress / WakeByAddress* for Windows synchronization.
+  target_link_libraries(lmflow_core_static INTERFACE kernel32 ntdll userenv ws2_32 dbghelp synchronization)
 else()
   target_link_libraries(lmflow_core_static INTERFACE ${CMAKE_DL_LIBS} m)
 endif()

@@ -1365,8 +1365,8 @@ fn handles_stay_safe_after_graph_free() {
         };
         assert_eq!(
             lmflow_poller_next_status(poller, &mut out),
-            8,
-            "a finished graph's poller should report closed"
+            lmflow::status::code::CANCELLED,
+            "freeing an unfinished graph cancels its retained poller"
         );
 
         // 归还句柄(此刻才真正释放引擎)
