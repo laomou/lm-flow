@@ -95,23 +95,47 @@ impl GraphInner {
         // 所有节点的端口表此时都已确定,先一次性询问契约,才能沿每条边同时看到
         // producer.output_type 与 consumer.input_type。能静态证明不兼容的连接在建图期
         // 直接拒绝;任一侧为 ANY/NONE(0)则保留运行期逐包检查。
+        let shared = Arc::new(GraphShared::new(cfg.clone()));
         let mut contracts = Vec::with_capacity(cfg.nodes.len());
         let mut kernels = Vec::with_capacity(cfg.nodes.len());
         for (idx, n) in cfg.nodes.iter().enumerate() {
             let name = node_label(n, idx);
             let node_path = diagnostic_node_path(n, idx);
             let (ins, outs) = node_port_tables[idx].clone();
-            let mut contract = Contract::new(ins, outs);
-            if n.r#type != "route" {
-                // 安全性:contract 是本栈帧上存活的对象,回调期间无人访问它。
-                let contract_result = unsafe {
-                    KernelInstance::fill_contract(
-                        &n.kernel,
-                        &mut contract as *mut Contract as *mut c_void,
+            let (mut contract, kernel) = if let Some(block) = &n.block {
+                let (runtime, contract) = crate::block::BlockRuntime::compile(
+                    &name,
+                    block,
+                    ins,
+                    outs,
+                    shared.clone(),
+                    &node_path,
+                )?;
+                (contract, KernelInstance::create_block(runtime))
+            } else {
+                let mut contract = Contract::new(ins, outs);
+                if n.r#type != "route" {
+                    // SAFETY: contract is alive and exclusively borrowed during the callback.
+                    unsafe {
+                        KernelInstance::fill_contract(
+                            &n.kernel,
+                            &mut contract as *mut Contract as *mut c_void,
+                        )
+                    }
+                    .map_err(|error| error.context(format!("{node_path}.kernel")))?;
+                }
+                let kernel = if n.r#type == "route" {
+                    KernelInstance::create_route(
+                        n.route
+                            .clone()
+                            .expect("validated route node has route configuration"),
                     )
+                } else {
+                    KernelInstance::create(&n.kernel)
+                        .map_err(|error| error.context(format!("{node_path}.kernel")))?
                 };
-                contract_result.map_err(|error| error.context(format!("{node_path}.kernel")))?;
-            }
+                (contract, kernel)
+            };
             if let Some(error) = contract.take_error() {
                 return Err(Error::InvalidArg(format!(
                     "{node_path}.kernel (node `{name}`): GetContract failed: {error}"
@@ -122,23 +146,11 @@ impl GraphInner {
                 &contract,
             )?;
             contracts.push(contract);
-            // 保持历史顺序:每个节点都是 get_contract 后立刻 create,而不是先询问完
-            // 所有契约再统一创建。静态检查失败时这些实例随局部 Vec 正常析构。
-            kernels.push(if n.r#type == "route" {
-                KernelInstance::create_route(
-                    n.route
-                        .clone()
-                        .expect("validated route node has route configuration"),
-                )
-            } else {
-                KernelInstance::create(&n.kernel)
-                    .map_err(|error| error.context(format!("{node_path}.kernel")))?
-            });
+            kernels.push(kernel);
         }
         check_edge_type_compatibility(&cfg, &edges, &contracts)?;
 
         // ---- 建节点 ----
-        let shared = Arc::new(GraphShared::new(cfg.clone()));
         let mut nodes = Vec::new();
         let mut required: Vec<(String, String)> = Vec::new();
         for ((idx, n), (contract, kernel)) in cfg
@@ -157,7 +169,9 @@ impl GraphInner {
             // 0 视作 1。max_in_flight 个并行调用各需一个 context 槽。
             let mif = n.max_in_flight.max(1);
             let options = Arc::new(Options::new(n.options.clone()));
-            let kernel_name = if n.r#type == "route" {
+            let kernel_name = if n.block.is_some() {
+                "__lmflow.block".to_string()
+            } else if n.r#type == "route" {
                 "__lmflow.route".to_string()
             } else {
                 n.kernel.clone()

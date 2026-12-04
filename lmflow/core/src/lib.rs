@@ -83,7 +83,7 @@
 //!
 //! # Beyond this crate
 //!
-//! The lm-flow repository also carries 18 optional C++ kernels (`../cpp/kernels/`). They are built
+//! The lm-flow repository also carries 20 optional C++ kernels (`../cpp/kernels/`). They are built
 //! separately by CMake as `lmflow::kernels`; this crate never compiles or bundles C++.
 //!
 //! Full documentation, including the C/C++ and Python interfaces:
@@ -91,6 +91,7 @@
 //! timestamp and termination semantics, lock ordering rules and the decision log — is
 //! `docs/design.md` (written in Chinese).
 
+mod block;
 mod buffer_pool;
 pub mod config;
 pub mod context;

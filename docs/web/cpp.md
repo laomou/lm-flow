@@ -1207,7 +1207,37 @@ language separately, so kernel names remain language-neutral.
 `PassThroughKernel`, `ScaleKernel`, `SumKernel`, `SplitKernel`, `ZipKernel`, `FilterKernel`,
 `StringifyKernel`, `SinkKernel`, `InvertKernel`, `NormalizeKernel`, `MuxKernel`,
 `RangeSourceKernel`, `FeedbackAddKernel`, `BatchSumKernel`, `CastKernel`, `AffineKernel`,
-`ClampKernel`, `ReduceKernel`.
+`ClampKernel`, `ReduceKernel`, `AddScalarKernel`, `MultiplyScalarKernel`.
+
+`AddScalarKernel` and `MultiplyScalarKernel` can be used as ordinary Graph Nodes. For small dependent
+operations, put the same Node descriptions inside an explicit `block`. Block is a native Rust-core
+facility: it resolves each inner implementation through the ordinary language-neutral kernel registry,
+so compatible Rust, C, and C++ kernels all use the same path. The outer Block is one runtime Node;
+inner Packet values move directly between callbacks without Graph edge queues, backpressure, or
+independent scheduling. The initial implementation accepts a linear, one-input/one-output chain:
+
+```yaml
+nodes:
+  - name: preprocess
+    input_ports: [in]
+    output_ports: [prepared]
+    block:
+      - name: add
+        kernel: AddScalarKernel
+        input_ports: [in]
+        output_ports: [tmp]
+        options: {scalar: 2.0}
+      - name: multiply
+        kernel: MultiplyScalarKernel
+        input_ports: [tmp]
+        output_ports: [prepared]
+        options: {scalar: 3.0}
+```
+
+`kernel` and `block` are mutually exclusive on the outer Node. Unknown or type-incompatible inner
+kernels, nested Blocks, non-linear topology, and runtime scheduling controls on inner Nodes are
+rejected explicitly. Block removes internal Graph scheduling boundaries; it does not promise loop
+fusion, and each inner Kernel retains its normal contract and lifecycle callbacks.
 
 They exist to demonstrate engine semantics — reading options, emitting on close, timestamp
 alignment, advancing bounds, `SourceDone` — and double as worked examples; see

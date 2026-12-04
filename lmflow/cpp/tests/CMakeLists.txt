@@ -21,6 +21,12 @@ target_link_libraries(auto_register_test PRIVATE lmflow::lmflow)
 add_dependencies(auto_register_test flow_engine)
 add_test(NAME auto_register_test COMMAND auto_register_test)
 
+add_executable(compute_scalar_graph_test compute_scalar_graph_test.cc)
+target_include_directories(compute_scalar_graph_test PRIVATE "${LMFLOW_SRC}/include")
+target_link_libraries(compute_scalar_graph_test PRIVATE lmflow::lmflow)
+add_dependencies(compute_scalar_graph_test flow_engine)
+add_test(NAME compute_scalar_graph_test COMMAND compute_scalar_graph_test)
+
 # ---- C++ RAII host API tests ----
 add_executable(host_raii_test host_raii_test.cc)
 target_include_directories(host_raii_test PRIVATE "${LMFLOW_SRC}/include")

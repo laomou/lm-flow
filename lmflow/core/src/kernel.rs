@@ -5,6 +5,7 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 
+use crate::block::BlockRuntime;
 use crate::config::{parse_port_spec, RouteConfig, RouteMode};
 use crate::context::Context;
 use crate::status::{Error, Result};
@@ -130,7 +131,12 @@ pub struct KernelInstance {
     vtable: KernelVTable,
     kernel_name: String,
     language: KernelLanguage,
-    internal: Option<RouteRuntime>,
+    internal: Option<InternalRuntime>,
+}
+
+enum InternalRuntime {
+    Route(RouteRuntime),
+    Block(BlockRuntime),
 }
 
 struct RouteRuleStats {
@@ -206,7 +212,7 @@ impl KernelInstance {
             },
             kernel_name: "__lmflow.route".into(),
             language: KernelLanguage::Rust,
-            internal: Some(RouteRuntime {
+            internal: Some(InternalRuntime::Route(RouteRuntime {
                 config,
                 rules,
                 default_emitted: AtomicU64::new(0),
@@ -215,12 +221,31 @@ impl KernelInstance {
                 errors: AtomicU64::new(0),
                 missing_metadata: AtomicU64::new(0),
                 evaluation_errors: AtomicU64::new(0),
-            }),
+            })),
+        }
+    }
+
+    pub(crate) fn create_block(runtime: BlockRuntime) -> Self {
+        Self {
+            self_ptr: std::ptr::null_mut(),
+            vtable: KernelVTable {
+                create: None,
+                get_contract: None,
+                open: None,
+                process: None,
+                close: None,
+                destroy: None,
+            },
+            kernel_name: "__lmflow.block".into(),
+            language: KernelLanguage::Rust,
+            internal: Some(InternalRuntime::Block(runtime)),
         }
     }
 
     pub(crate) fn route_stats(&self) -> Option<RouteStatsSnapshot> {
-        let route = self.internal.as_ref()?;
+        let InternalRuntime::Route(route) = self.internal.as_ref()? else {
+            return None;
+        };
         Some(RouteStatsSnapshot {
             config: route.config.clone(),
             rules: route
@@ -244,7 +269,9 @@ impl KernelInstance {
     }
 
     pub(crate) fn reset_stats(&self) {
-        let Some(route) = &self.internal else { return };
+        let Some(InternalRuntime::Route(route)) = &self.internal else {
+            return;
+        };
         for stats in &route.rules {
             stats.evaluated.store(0, Ordering::Relaxed);
             stats.matched.store(0, Ordering::Relaxed);
@@ -287,6 +314,16 @@ impl KernelInstance {
     /// 本节点的**独占令牌**(docs/design.md §7.0 R3)—— 否则算子回调可能与引擎
     /// 对同一 Context 的访问竞争。
     pub unsafe fn open(&self, ctx: *mut c_void) -> i32 {
+        if let Some(InternalRuntime::Block(block)) = &self.internal {
+            let context = unsafe { &mut *(ctx as *mut Context) };
+            return match block.open(context) {
+                Ok(()) => 0,
+                Err(error) => {
+                    context.set_error(&error.to_string());
+                    -1
+                }
+            };
+        }
         let status = match self.vtable.open {
             Some(f) => unsafe { f(self.self_ptr, ctx) },
             None => 0,
@@ -296,9 +333,13 @@ impl KernelInstance {
     /// # Safety
     /// 同 [`Self::open`]。
     pub unsafe fn process(&self, ctx: *mut c_void) -> i32 {
-        if let Some(route) = &self.internal {
+        if let Some(internal) = &self.internal {
             let context = unsafe { &mut *(ctx as *mut Context) };
-            return match route_process(route, context) {
+            let result = match internal {
+                InternalRuntime::Route(route) => route_process(route, context),
+                InternalRuntime::Block(block) => block.process(context),
+            };
+            return match result {
                 Ok(()) => 0,
                 Err(error) => {
                     context.set_error(&error.to_string());
@@ -315,6 +356,16 @@ impl KernelInstance {
     /// # Safety
     /// 同 [`Self::open`]。
     pub unsafe fn close(&self, ctx: *mut c_void) -> i32 {
+        if let Some(InternalRuntime::Block(block)) = &self.internal {
+            let context = unsafe { &mut *(ctx as *mut Context) };
+            return match block.close(context) {
+                Ok(()) => 0,
+                Err(error) => {
+                    context.set_error(&error.to_string());
+                    -1
+                }
+            };
+        }
         let status = match self.vtable.close {
             Some(f) => unsafe { f(self.self_ptr, ctx) },
             None => 0,

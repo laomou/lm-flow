@@ -159,6 +159,9 @@ pub struct NodeConfig {
     /// 算子名。与 `type` 二选一:算子节点填 `kernel`,子图实例节点填 `type`(见 expand)。
     #[serde(default)]
     pub kernel: String,
+    /// 手动组合的块内节点。与 `kernel` 互斥；建图计划会把整块降低为一个运行时节点。
+    #[serde(default)]
+    pub block: Option<Vec<NodeConfig>>,
     #[serde(default)]
     pub input_ports: Vec<String>,
     #[serde(default)]
@@ -300,6 +303,7 @@ impl Default for NodeConfig {
             source_path: String::new(),
             name: String::new(),
             kernel: String::new(),
+            block: None,
             input_ports: Vec::new(),
             output_ports: Vec::new(),
             executor: String::new(),
@@ -688,6 +692,8 @@ pub struct GraphPlanNode {
     pub inputs: Vec<String>,
     pub outputs: Vec<String>,
     pub route: Option<RouteConfig>,
+    /// Inner registered kernels compiled into this single runtime node.
+    pub block: Option<Vec<NodeConfig>>,
     pub(crate) input_ports: Arc<PortTable>,
     pub(crate) output_ports: Arc<PortTable>,
     pub(crate) input_edges: Vec<usize>,
@@ -711,8 +717,99 @@ pub struct GraphPlanDiagnostic {
     pub message: String,
 }
 
+fn validate_manual_blocks(config: &GraphConfig) -> Result<()> {
+    for (outer_index, outer) in config.nodes.iter().enumerate() {
+        let Some(block) = outer.block.as_ref() else {
+            continue;
+        };
+        let path = format!("nodes[{outer_index}].block");
+        if !outer.kernel.is_empty() || !outer.r#type.is_empty() {
+            return Err(Error::InvalidArg(format!(
+                "{path}: block is mutually exclusive with kernel and type"
+            )));
+        }
+        if block.is_empty() {
+            return Err(Error::InvalidArg(format!(
+                "{path}: a manual block must contain at least one node"
+            )));
+        }
+        if outer.max_in_flight > 1 {
+            return Err(Error::InvalidArg(format!(
+                "{path}: max_in_flight > 1 is not supported because a Block owns one serial set of kernel instances"
+            )));
+        }
+        if outer.input_ports.len() != 1 || outer.output_ports.len() != 1 {
+            return Err(Error::InvalidArg(format!(
+                "{path}: this version supports exactly one block input and one block output"
+            )));
+        }
+        if !matches!(&outer.options, serde_yaml::Value::Null)
+            && !matches!(&outer.options, serde_yaml::Value::Mapping(map) if map.is_empty())
+        {
+            return Err(Error::InvalidArg(format!(
+                "{path}: outer options are not supported; put operation options on inner nodes"
+            )));
+        }
+
+        let outer_input = parse_port_spec(&outer.input_ports[0])?.name;
+        let outer_output = parse_port_spec(&outer.output_ports[0])?.name;
+        let mut expected_input = outer_input;
+        for (inner_index, inner) in block.iter().enumerate() {
+            let inner_path = format!("{path}[{inner_index}]");
+            if inner.block.is_some() {
+                return Err(Error::InvalidArg(format!(
+                    "{inner_path}.block: nested blocks are not supported"
+                )));
+            }
+            if inner.kernel.is_empty() || !inner.r#type.is_empty() {
+                return Err(Error::InvalidArg(format!(
+                    "{inner_path}: a block node requires kernel and must not declare type"
+                )));
+            }
+            if inner.input_ports.len() != 1 || inner.output_ports.len() != 1 {
+                return Err(Error::InvalidArg(format!(
+                    "{inner_path}: block nodes must have exactly one input and one output"
+                )));
+            }
+            let has_runtime_controls = !inner.executor.is_empty()
+                || inner.max_in_flight != 0
+                || inner.input_policy.r#type != "sync"
+                || inner.input_policy.capacity != 0
+                || !inner.input_policy.sets.is_empty()
+                || inner.input_queues.packets != 0
+                || !inner.input_queues.ports.is_empty()
+                || !inner.back_edges.is_empty()
+                || !inner.on_error.is_empty()
+                || inner.rate != 0.0
+                || inner
+                    .route
+                    .as_ref()
+                    .is_some_and(|route| !route.is_implicit_default());
+            if has_runtime_controls {
+                return Err(Error::InvalidArg(format!(
+                    "{inner_path}: scheduling, queue, route, and error controls are not supported inside a block"
+                )));
+            }
+            let input = parse_port_spec(&inner.input_ports[0])?.name;
+            if input != expected_input {
+                return Err(Error::InvalidArg(format!(
+                    "{inner_path}.input_ports: non-linear block topology; expected {expected_input}, got {input}"
+                )));
+            }
+            expected_input = parse_port_spec(&inner.output_ports[0])?.name;
+        }
+        if expected_input != outer_output {
+            return Err(Error::InvalidArg(format!(
+                "{path}: final block output is {expected_input}, expected outer output {outer_output}"
+            )));
+        }
+    }
+    Ok(())
+}
+
 impl GraphPlan {
     pub fn build(config: GraphConfig) -> Result<Self> {
+        validate_manual_blocks(&config)?;
         config.validate_preflight()?;
         let mut known_edges = BTreeSet::new();
         let mut producers = BTreeMap::new();
@@ -860,6 +957,7 @@ impl GraphPlan {
                 route: (node.r#type == "route")
                     .then(|| node.route.clone())
                     .flatten(),
+                block: node.block.clone(),
                 input_ports,
                 output_ports,
                 input_edges,
@@ -1703,5 +1801,118 @@ nodes:
         );
         assert!(parse_port_spec("").is_err(), "empty name");
         assert!(parse_port_spec("TAG:").is_err(), "empty name");
+    }
+
+    #[test]
+    fn manual_block_is_preserved_as_one_core_runtime_node() {
+        let cfg = GraphConfig::from_yaml(
+            r#"
+input_ports: [in]
+output_ports: [prepared]
+nodes:
+  - name: preprocess
+    input_ports: [in]
+    output_ports: [prepared]
+    block:
+      - name: add
+        kernel: AddScalarKernel
+        input_ports: [in]
+        output_ports: [tmp]
+        options: {scalar: 2.0}
+      - name: multiply
+        kernel: MultiplyScalarKernel
+        input_ports: [tmp]
+        output_ports: [prepared]
+        options: {scalar: 3.0}
+"#,
+        )
+        .unwrap();
+
+        let plan = GraphPlan::build(cfg).unwrap();
+        assert_eq!(plan.nodes.len(), 1, "a Block is one runtime node");
+        let node = &plan.config.nodes[0];
+        assert!(
+            node.kernel.is_empty(),
+            "Block is not a fake registered kernel"
+        );
+        let block = node.block.as_ref().expect("Block plan is retained");
+        assert_eq!(block[0].kernel, "AddScalarKernel");
+        assert_eq!(block[1].options["scalar"].as_f64(), Some(3.0));
+        assert!(plan.nodes[0].block.is_some(), "runtime plan retains Block");
+    }
+
+    #[test]
+    fn manual_block_rejects_ambiguous_or_non_linear_forms() {
+        let cases = [
+            (
+                "kernel and block",
+                r#"
+input_ports: [in]
+output_ports: [out]
+nodes:
+  - kernel: ExistingKernel
+    input_ports: [in]
+    output_ports: [out]
+    block:
+      - kernel: AddScalarKernel
+        input_ports: [in]
+        output_ports: [out]
+"#,
+            ),
+            (
+                "type and block",
+                r#"
+input_ports: [in]
+output_ports: [out]
+nodes:
+  - type: route
+    input_ports: [in]
+    output_ports: [out]
+    block:
+      - kernel: AddScalarKernel
+        input_ports: [in]
+        output_ports: [out]
+"#,
+            ),
+            (
+                "non-linear ports",
+                r#"
+input_ports: [in]
+output_ports: [out]
+nodes:
+  - input_ports: [in]
+    output_ports: [out]
+    block:
+      - kernel: AddScalarKernel
+        input_ports: [wrong]
+        output_ports: [out]
+"#,
+            ),
+            (
+                "nested block",
+                r#"
+input_ports: [in]
+output_ports: [out]
+nodes:
+  - input_ports: [in]
+    output_ports: [out]
+    block:
+      - input_ports: [in]
+        output_ports: [out]
+        block:
+          - kernel: AddScalarKernel
+            input_ports: [in]
+            output_ports: [out]
+"#,
+            ),
+        ];
+
+        for (label, yaml) in cases {
+            let err = GraphConfig::from_yaml(yaml)
+                .and_then(GraphPlan::build)
+                .unwrap_err();
+            assert_eq!(err.code(), crate::status::code::INVALID_ARG, "{label}");
+            assert!(err.to_string().contains("block"), "{label}: {err}");
+        }
     }
 }
