@@ -576,8 +576,7 @@ impl GraphInner {
         let producer_set: BTreeSet<NodeId> = producers.iter().copied().collect();
         let mut details = Vec::new();
         for (consumer, node) in self.nodes.iter().enumerate() {
-            for port in 0..node.input_queues.len() {
-                let edge = node.inputs[port];
+            for (port, &edge) in node.inputs.iter().enumerate() {
                 let Some(producer) = self.edges[edge].producer else {
                     continue;
                 };

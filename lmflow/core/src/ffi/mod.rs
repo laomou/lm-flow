@@ -19,10 +19,9 @@
 
 use std::ffi::{c_char, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::Arc;
 
 use crate::context::Context;
-use crate::graph::GraphInner;
+use crate::graph::Input;
 use crate::kernel::Contract;
 use crate::kernel_runner::KernelRunner;
 use crate::runtime::last_error;
@@ -128,11 +127,8 @@ pub struct LMFlowContract {
     _private: [u8; 0],
 }
 
-/// The object behind a graph input-port handle; its lifetime follows the graph.
-pub struct InputHandle {
-    graph: Arc<GraphInner>,
-    edge: usize,
-}
+/// The object behind an opaque C input handle; owns the same graph reference as Rust Input.
+pub type InputHandle = Input;
 
 pub struct KernelRunnerHandle {
     pub runner: KernelRunner,

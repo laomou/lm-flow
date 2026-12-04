@@ -19,14 +19,13 @@ pub unsafe extern "C" fn lmflow_graph_input(
             last_error::set("port name is null");
             return std::ptr::null_mut();
         };
-        let inner = gr.inner().clone();
-        match inner.input_edge_by_name(name) {
-            Some(edge) => {
+        match gr.input(name) {
+            Ok(input) => {
                 // 调用方拥有:独立 Box,持一份 Arc<GraphInner>。须 lmflow_input_free 释放。
-                Box::into_raw(Box::new(InputHandle { graph: inner, edge })) as *mut LMFlowInput
+                Box::into_raw(Box::new(input)) as *mut LMFlowInput
             }
-            None => {
-                last_error::set(&format!("graph input port `{name}` does not exist"));
+            Err(error) => {
+                last_error::set(&error.to_string());
                 std::ptr::null_mut()
             }
         }
@@ -46,7 +45,7 @@ pub unsafe extern "C" fn lmflow_input_send(i: *mut LMFlowInput, pkt: LMFlowPacke
     guard(|| {
         let p = take_packet(pkt);
         match input_ref(i) {
-            Some(h) => to_status(h.graph.send_by_edge(h.edge, p, true)),
+            Some(h) => to_status(h.send(p)),
             None => fail(Error::InvalidArg("input handle is null".into())),
         }
     })
@@ -57,7 +56,7 @@ pub unsafe extern "C" fn lmflow_input_try_send(i: *mut LMFlowInput, pkt: LMFlowP
     guard(|| {
         let p = take_packet(pkt);
         match input_ref(i) {
-            Some(h) => to_status(h.graph.send_by_edge(h.edge, p, false)),
+            Some(h) => to_status(h.try_send(p)),
             None => fail(Error::InvalidArg("input handle is null".into())),
         }
     })
@@ -67,7 +66,7 @@ pub unsafe extern "C" fn lmflow_input_try_send(i: *mut LMFlowInput, pkt: LMFlowP
 pub unsafe extern "C" fn lmflow_input_close(i: *mut LMFlowInput) {
     guard_val((), || {
         if let Some(h) = input_ref(i) {
-            h.graph.close_edge_pub(h.edge);
+            h.close();
         }
     });
 }
@@ -94,13 +93,7 @@ pub unsafe extern "C" fn lmflow_graph_add_packet(
             return fail(Error::InvalidArg("port name is null".into()));
         };
         with_graph(g, |gr| {
-            let inner = gr.inner();
-            match inner.input_edge_by_name(name) {
-                Some(e) => to_status(inner.send_by_edge(e, p, true)),
-                None => fail(Error::NotFound(format!(
-                    "graph input port `{name}` does not exist"
-                ))),
-            }
+            to_status(gr.input(name).and_then(|input| input.send(p)))
         })
     })
 }

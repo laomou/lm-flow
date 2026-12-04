@@ -72,6 +72,44 @@ fn idle_input_times_out_then_accepts_later_data() {
 }
 
 #[test]
+fn cancelled_closed_poller_drains_output_then_reports_cancellation() {
+    for delegated in [false, true] {
+        for buffered in [false, true] {
+            for reader in 0..3 {
+                let graph = graph(delegated);
+                let poller = graph.add_poller("out").unwrap();
+                graph.start().unwrap();
+                if buffered {
+                    graph
+                        .input("in")
+                        .unwrap()
+                        .send(Packet::from_i64(42).at(Timestamp(0)))
+                        .unwrap();
+                    graph.wait_until_idle().unwrap();
+                }
+                graph.cancel();
+                assert!(matches!(graph.wait_done(), Err(Error::Cancelled)));
+                // Force the interleaving that used to mask cancellation as normal EOF.
+                assert!(poller.is_closed());
+                let next = || match reader {
+                    0 => poller.next_result(),
+                    1 => poller.next_timeout(Duration::from_secs(1)),
+                    _ => poller.try_next_result(),
+                };
+                if buffered {
+                    assert_eq!(next().unwrap().unwrap().as_i64(), Some(42));
+                }
+                let result = next();
+                assert!(
+                    matches!(result, Err(Error::Cancelled)),
+                    "delegated={delegated}, buffered={buffered}, reader={reader}: {result:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn idle_reader_wakes_on_input_close_or_cancellation() {
     for cancel in [false, true] {
         let graph = graph(false);

@@ -629,7 +629,7 @@ LMFlowStatus lmflow_graph_start(LMFlowGraph*);
  * 复位后队列/统计/时间戳状态归零;已注入的 side packet 与已注册的 poller/observer
  * 保留 —— 宿主可复用同一 poller 句柄取下一轮输出。 */
 LMFlowStatus lmflow_graph_reset(LMFlowGraph*);
-void lmflow_graph_free(LMFlowGraph*); /* 内部先 cancel + wait,再释放 */
+void lmflow_graph_free(LMFlowGraph*); /* 未结束时先 cancel + wait;正常完成状态保留 */
 
 /* ---------- 图输入 ----------
  * 句柄式为热路径推荐用法(免去每包按名字查表);句柄生命周期随 graph,无需释放。
@@ -689,13 +689,15 @@ LMFlowPoller* lmflow_graph_add_poller_bounded(
     LMFlowGraph*, const char* port, size_t capacity, int overflow_policy);
 /* 阻塞取下一包。输入仍开放时，图暂时空闲不会结束等待:
  *   LMFLOW_OK = 写入一个包;
- *   LMFLOW_ERR_CLOSED = poller 已结束且队列为空;
+ *   LMFLOW_ERR_CLOSED = poller 正常结束且队列为空;
+ *   LMFLOW_ERR_CANCELLED = 图被取消且队列为空;
  *   其它错误 = 图失败或句柄无效。 */
 LMFlowStatus lmflow_poller_next_status(LMFlowPoller*, LMFlowPacket* out);
 /* 非阻塞取下一包:
  *   LMFLOW_OK = 写入一个包;
  *   LMFLOW_ERR_WOULD_BLOCK = 当前暂无包,图仍在运行;
- *   LMFLOW_ERR_CLOSED = 此 poller 已结束且队列为空;
+ *   LMFLOW_ERR_CLOSED = 此 poller 正常结束且队列为空;
+ *   LMFLOW_ERR_CANCELLED = 图被取消且队列为空;
  *   其它错误 = 图失败或句柄无效。 */
 LMFlowStatus lmflow_poller_try_next_status(LMFlowPoller*, LMFlowPacket* out);
 /* 带超时:LMFLOW_OK / LMFLOW_ERR_TIMEOUT / LMFLOW_ERR_CLOSED，

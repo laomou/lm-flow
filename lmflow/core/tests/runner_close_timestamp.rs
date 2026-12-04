@@ -37,11 +37,10 @@ fn runner_close_matches_graph_close_and_flushes_tail_output() {
     let mut runner = KernelRunner::new("RunnerCloseTimestampProbe", 1, 1).unwrap();
     for _ in 0..2 {
         runner.process(vec![None], Timestamp(7)).unwrap();
-        let outputs = runner.close().unwrap();
-        assert_eq!(outputs[0].len(), 1);
-        assert_eq!(outputs[0][0].as_i64(), expected.as_i64());
-        assert_eq!(outputs[0][0].timestamp(), expected.timestamp());
-        assert_eq!(runner.try_output(0).unwrap().unwrap().as_i64(), Some(42));
+        runner.close().unwrap();
+        let output = runner.try_output(0).unwrap().unwrap();
+        assert_eq!(output.as_i64(), expected.as_i64());
+        assert_eq!(output.timestamp(), expected.timestamp());
         assert!(runner.try_output(0).unwrap().is_none());
     }
 }

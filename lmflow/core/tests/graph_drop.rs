@@ -32,7 +32,7 @@ fn retained_handles_are_closed_after_drop_for_both_executors() {
             Err(Error::Closed | Error::Cancelled)
         ));
         assert!(poller.is_closed());
-        assert!(poller.next_result().unwrap().is_none());
+        assert!(matches!(poller.next_result(), Err(Error::Cancelled)));
     }
 }
 
@@ -54,7 +54,7 @@ fn dropping_graph_wakes_waiting_poller() {
     let result = done_rx
         .recv_timeout(Duration::from_secs(1))
         .expect("drop must wake the poller");
-    assert!(matches!(result, Ok(None) | Err(Error::Cancelled)));
+    assert!(matches!(result, Err(Error::Cancelled)));
     waiter.join().unwrap();
 }
 

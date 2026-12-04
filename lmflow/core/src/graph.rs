@@ -341,13 +341,21 @@ impl Graph {
     where
         F: Fn(&Packet) + Send + Sync + 'static,
     {
-        if self.state() != State::Initialized {
-            return Err(Error::State(
-                "observe must be called before start, otherwise already-produced packets are missed".into(),
-            ));
-        }
         self.inner
             .add_observer_fn(port, Arc::new(f), observe_timestamp_bounds)
+    }
+
+    // C callbacks keep their borrowed-packet convention without wrapping a raw
+    // user pointer in a Rust closure. Registration rules live with Rust observers.
+    pub(crate) fn observe_c(
+        &self,
+        port: &str,
+        cb: unsafe extern "C" fn(*mut c_void, crate::ffi::LMFlowPacket),
+        user: *mut c_void,
+        observe_timestamp_bounds: bool,
+    ) -> Result<()> {
+        self.inner
+            .add_observer(port, cb, user, observe_timestamp_bounds)
     }
 
     /// 算子自报计数器的当前值(按图隔离)。

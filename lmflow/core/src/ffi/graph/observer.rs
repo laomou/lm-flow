@@ -27,10 +27,7 @@ pub unsafe extern "C" fn lmflow_graph_observe_ex(
             return fail(Error::InvalidArg("port name is null".into()));
         };
         with_graph(g, |gr| {
-            to_status(
-                gr.inner()
-                    .add_observer(name, f, user, observe_timestamp_bounds),
-            )
+            to_status(gr.observe_c(name, f, user, observe_timestamp_bounds))
         })
     })
 }

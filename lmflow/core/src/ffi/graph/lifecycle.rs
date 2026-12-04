@@ -24,12 +24,9 @@ pub unsafe extern "C" fn lmflow_graph_free(g: *mut LMFlowGraph) {
         if g.is_null() {
             return;
         }
-        let slot = Box::from_raw(g as *mut GraphSlot);
-        if let Some(gr) = &slot.graph {
-            gr.cancel();
-            let _ = gr.wait_done();
-        }
-        drop(slot);
+        // Graph::drop cancels unfinished work and joins executors, while preserving
+        // the terminal status of an already completed graph for retained handles.
+        drop(Box::from_raw(g as *mut GraphSlot));
     });
 }
 

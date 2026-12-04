@@ -10,35 +10,46 @@ impl GraphInner {
         user: *mut c_void,
         observe_timestamp_bounds: bool,
     ) -> Result<()> {
-        let edge = *self
-            .output_by_name
-            .get(port)
-            .ok_or_else(|| Error::NotFound(format!("graph output port `{port}` does not exist")))?;
-        if observe_timestamp_bounds {
-            self.edges[edge]
-                .has_timestamp_bound_subscriber
-                .store(true, Ordering::Relaxed);
-        }
-        self.edges[edge]
-            .observers
-            .lock()
-            .expect("observer list lock poisoned")
-            .push(Observer::C {
+        self.register_observer(
+            port,
+            Observer::C {
                 cb,
                 user,
                 observe_timestamp_bounds,
-            });
-        Ok(())
+            },
+            observe_timestamp_bounds,
+        )
     }
 
-    /// Rust 宿主的推模式订阅。回调在**派发该包的线程**上执行(可能是池线程),
-    /// 因此必须 `Send + Sync`;回调内不得再调 graph 的生命周期接口。
+    /// Rust host observer, invoked on the dispatching thread. Lifecycle calls
+    /// from the callback are not allowed; registration must precede start.
     pub fn add_observer_fn(
         &self,
         port: &str,
         callback: Arc<dyn Fn(&Packet) + Send + Sync>,
         observe_timestamp_bounds: bool,
     ) -> Result<()> {
+        self.register_observer(
+            port,
+            Observer::Rust {
+                callback,
+                observe_timestamp_bounds,
+            },
+            observe_timestamp_bounds,
+        )
+    }
+
+    fn register_observer(
+        &self,
+        port: &str,
+        observer: Observer,
+        observe_timestamp_bounds: bool,
+    ) -> Result<()> {
+        if self.state() != State::Initialized {
+            return Err(Error::State(
+                "observe must be called before start, otherwise already-produced packets are missed".into(),
+            ));
+        }
         let edge = *self
             .output_by_name
             .get(port)
@@ -52,10 +63,7 @@ impl GraphInner {
             .observers
             .lock()
             .expect("observer list lock poisoned")
-            .push(Observer::Rust {
-                callback,
-                observe_timestamp_bounds,
-            });
+            .push(observer);
         Ok(())
     }
 

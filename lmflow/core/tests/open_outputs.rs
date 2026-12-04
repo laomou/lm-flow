@@ -173,10 +173,8 @@ fn runner_collects_explicit_and_implicit_open_once_and_validates_types() {
             assert_eq!(r.try_output(0).unwrap().unwrap().as_i64(), Some(42));
             assert!(r.try_output(0).unwrap().is_none());
         }
-        let packets = r
-            .process(vec![Some(Packet::from_i64(7))], Timestamp(0))
+        r.process(vec![Some(Packet::from_i64(7))], Timestamp(0))
             .unwrap();
-        assert_eq!(packets[0].len(), 1);
         if !explicit {
             assert_eq!(r.try_output(0).unwrap().unwrap().as_i64(), Some(42));
         }

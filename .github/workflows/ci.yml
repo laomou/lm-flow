@@ -238,7 +238,8 @@ jobs:
   # 与最终 wheel 完全同一条构建路径。
   python:
     name: bindings · python ${{ matrix.python-version }} (pybind11)
-    runs-on: ubuntu-latest
+    # setup-python provides 3.8 binaries for 24.04, but not newer Ubuntu images.
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:

@@ -27,12 +27,12 @@ impl GraphInner {
             .collect::<Vec<_>>();
         let mut port_candidates = Vec::new();
         for (node_id, node) in self.nodes.iter().enumerate() {
-            for port in 0..node.input_queues.len() {
+            for (port, &edge) in node.inputs.iter().enumerate() {
                 let stats = self
                     .input_queue_stats_at(node_id, port, now_us)
                     .expect("node input port exists");
                 let delta = interval.port(node_id, port);
-                let edge_delta = interval.edge(node.inputs[port]);
+                let edge_delta = interval.edge(edge);
                 let severity = if stats.blocked {
                     5
                 } else if waiting[node_id].contains(&port) {

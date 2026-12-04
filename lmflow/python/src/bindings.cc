@@ -730,7 +730,7 @@ class Poller {
   Poller(const Poller&) = delete;
   Poller& operator=(const Poller&) = delete;
 
-  /// 取下一个包。`timeout` 为 None 表示不限时。图结束返回 None,超时抛 TimeoutError。
+  /// 取下一个包。`timeout` 为 None 表示不限时。正常结束返回 None,取消或图失败抛错,超时抛 TimeoutError。
   py::object next(std::optional<double> timeout) {
     LMFlowPacket out{};
     if (timeout.has_value()) {
@@ -1264,10 +1264,12 @@ PYBIND11_MODULE(_lmflow, m) {
   py::class_<Poller>(m, "Poller",
                      "Pull-mode output handle; iterable directly (stops when the graph ends).")
       .def("next", &Poller::next, py::arg("timeout") = std::nullopt,
-           "Get the next output packet; None when the graph ends, raises Timeout on timeout. "
+           "Get the next output packet; None on normal completion, raises on cancellation or graph "
+            "failure, and raises TimeoutError on timeout. "
            "Releases the GIL while waiting.")
       .def("try_next", &Poller::try_next,
-           "Non-blocking get; returns None if empty or closed, raises KernelError if the graph failed.");
+           "Non-blocking get; returns None if empty or normally closed, raises on cancellation "
+            "or graph failure.");
 
   py::class_<KernelRunner>(m, "KernelRunner",
                            "Single-kernel test harness; does not create a Graph.")

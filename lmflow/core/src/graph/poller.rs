@@ -377,7 +377,8 @@ impl Poller {
         self.next_deadline(None)
     }
 
-    /// 带超时：`Ok(Some)` 取到，`Ok(None)` 图已结束，`Err(Timeout)` 超时。
+    /// 带超时：`Ok(Some)` 取到，`Ok(None)` 正常结束，`Err(Timeout)` 超时。
+    /// 已发布的包排空后，取消或失败返回相应错误。
     pub fn next_timeout(&self, timeout: std::time::Duration) -> Result<Option<Packet>> {
         self.next_deadline(Some(std::time::Instant::now() + timeout))
     }
@@ -390,21 +391,24 @@ impl Poller {
             if let Some(packet) = self.inner.pop(&self.graph) {
                 return Ok(Some(packet));
             }
+            // Observe closure before terminal status: forced shutdown publishes
+            // cancellation/error before closing the edge, and must not look like EOF.
+            let closed = self.inner.closed.load(Ordering::SeqCst);
+            if closed {
+                // The producer may enqueue its last packet between the first pop
+                // and closure. Re-pop after the latch so that packet is not lost.
+                if let Some(packet) = self.inner.pop(&self.graph) {
+                    return Ok(Some(packet));
+                }
+            }
             if let Some(error) = self.graph.shared.first_error() {
                 return Err(error);
             }
-            if self.inner.closed.load(Ordering::SeqCst) {
-                // `closed` is a latch meaning "no more packets will be *enqueued*" — NOT
-                // "the queue is empty". A producer can enqueue the final packet(s) and then
-                // close the edge in the window between the `pop` at the top of this loop and
-                // this check (e.g. this thread is preempted right here on a busy machine).
-                // Drain with a fresh `pop` so end-of-stream
-                // never abandons a packet that landed in that window. Returning `None` here
-                // unconditionally silently drops those packets.
-                return Ok(self.inner.pop(&self.graph));
-            }
             if self.graph.shared.is_cancelled() {
                 return Err(Error::Cancelled);
+            }
+            if closed {
+                return Ok(None);
             }
             // Do not let a continuously ready delegated executor bypass timeout.
             if self.graph.remaining_for_poller(deadline).is_none() {
@@ -429,14 +433,18 @@ impl Poller {
         if let Some(packet) = self.inner.pop(&self.graph) {
             return Ok(Some(packet));
         }
+        if self.inner.closed.load(Ordering::SeqCst) {
+            // Re-pop after closure, then check the terminal status just as the
+            // blocking reader does: buffered output precedes errors/cancellation.
+            if let Some(packet) = self.inner.pop(&self.graph) {
+                return Ok(Some(packet));
+            }
+        }
         if let Some(error) = self.graph.shared.first_error() {
             return Err(error);
         }
-        if self.inner.closed.load(Ordering::SeqCst) {
-            // `closed` latches "no more enqueues", not "queue empty": a producer may enqueue
-            // and close between the `pop` above and this load. Re-pop so end-of-stream never
-            // drops that packet (see `next_deadline`).
-            return Ok(self.inner.pop(&self.graph));
+        if self.graph.shared.is_cancelled() {
+            return Err(Error::Cancelled);
         }
         Ok(None)
     }

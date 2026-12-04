@@ -117,7 +117,10 @@ impl GraphInner {
                     "{node_path}.kernel (node `{name}`): GetContract failed: {error}"
                 )));
             }
-            validate_contract(&node_path, &name, &contract)?;
+            crate::invocation::validate_contract(
+                &format!("{node_path}.kernel (node `{name}`)"),
+                &contract,
+            )?;
             contracts.push(contract);
             // 保持历史顺序:每个节点都是 get_contract 后立刻 create,而不是先询问完
             // 所有契约再统一创建。静态检查失败时这些实例随局部 Vec 正常析构。
@@ -182,7 +185,6 @@ impl GraphInner {
                 inputs: input_edges,
                 outputs: output_edges,
                 in_ports: ins.clone(),
-                out_ports: outs,
                 executor,
                 policy: InputPolicy::from_config(&n.input_policy, &ins)?,
                 input_types: contract.input_types.clone(),
@@ -342,36 +344,6 @@ fn build_executor(
         e.priority,
         stats_level,
     )))
-}
-
-fn validate_contract(path: &str, name: &str, contract: &Contract) -> Result<()> {
-    for (which, types) in [
-        ("input", &contract.input_types),
-        ("output", &contract.output_types),
-    ] {
-        for (i, &type_id) in types.iter().enumerate() {
-            crate::packet::validate_type_id(type_id).map_err(|error| {
-                Error::InvalidArg(format!(
-                    "{path}.kernel (node `{name}`): {which} port {i} declares an invalid type: \
-                     {error}"
-                ))
-            })?;
-        }
-    }
-    let mut required = std::collections::BTreeSet::new();
-    for side_packet in &contract.required_side_packets {
-        if side_packet.is_empty() {
-            return Err(Error::InvalidArg(format!(
-                "{path}.kernel (node `{name}`): GetContract declares an empty required side packet name"
-            )));
-        }
-        if !required.insert(side_packet) {
-            return Err(Error::InvalidArg(format!(
-                "{path}.kernel (node `{name}`): GetContract declares required side packet `{side_packet}` more than once"
-            )));
-        }
-    }
-    Ok(())
 }
 
 fn check_edge_type_compatibility(
