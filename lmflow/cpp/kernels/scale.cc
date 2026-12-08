@@ -1,6 +1,8 @@
 // scale.cc —— 参数化数值变换:读 options.factor,输出 输入×factor(示范读参数 + 类型声明)。
 #include "lmflow/flow.hpp"
 
+#include "integer_util.hpp"
+
 namespace {
 class ScaleKernel : public lmflow::Kernel {
  public:
@@ -15,7 +17,10 @@ class ScaleKernel : public lmflow::Kernel {
   lmflow::Status Process(lmflow::Context& cc) override {
     int64_t v = 0;
     LMFLOW_RET_CHECK_MSG(cc, cc.Input(0).AsI64(&v), "input is not an integer packet");
-    cc.Emit(0, lmflow::Packet::FromI64(v * factor_));
+    int64_t result = 0;
+    LMFLOW_RET_CHECK_MSG(cc, lmflow_numeric::checked_mul_i64(v, factor_, result),
+                         "integer multiplication overflow");
+    cc.Emit(0, lmflow::Packet::FromI64(result));
     return lmflow::Status::Ok();
   }
 

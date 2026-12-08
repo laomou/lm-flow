@@ -4,6 +4,8 @@
 // 输出时间戳继承 input_ts(= 批内最后一个包的时间戳),下游单调。
 #include "lmflow/flow.hpp"
 
+#include "integer_util.hpp"
+
 namespace {
 class BatchSumKernel : public lmflow::Kernel {
  public:
@@ -16,7 +18,10 @@ class BatchSumKernel : public lmflow::Kernel {
     size_t n = cc.InputCount(0);
     for (size_t k = 0; k < n; ++k) {
       int64_t v = 0;
-      if (cc.InputAt(0, k).AsI64(&v)) sum += v;
+      if (cc.InputAt(0, k).AsI64(&v)) {
+        LMFLOW_RET_CHECK_MSG(cc, lmflow_numeric::checked_add_i64(sum, v, sum),
+                             "integer addition overflow");
+      }
     }
     cc.Emit(0, lmflow::Packet::FromI64(sum));
     return lmflow::Status::Ok();

@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <type_traits>
 
 #include "lmflow/flow.h"
 
@@ -155,15 +156,18 @@ inline double read_f64(const void* p, int32_t dt) {
   }
 }
 
-// 整型目标:范围 clamp + 就近取整,避免溢出回绕 / UB。
+// 整型目标:NaN → 0;±inf / 越界有限值 → 对应端点;其余就近取整。
+// 必须先把 NaN 和端点单独处理:static_cast<double>(INT64_MAX) 会舍入到 2^63,
+// 直接 clamp 到那个 double 再转回 int64_t 仍是未定义行为。
 template <typename T>
 inline T clamp_round(double v) {
-  double r = std::nearbyint(v);
+  static_assert(std::is_integral<T>::value, "clamp_round only supports integral targets");
+  if (std::isnan(v)) return 0;
   const double lo = static_cast<double>(std::numeric_limits<T>::min());
   const double hi = static_cast<double>(std::numeric_limits<T>::max());
-  if (r < lo) r = lo;
-  if (r > hi) r = hi;
-  return static_cast<T>(r);
+  if (v <= lo) return std::numeric_limits<T>::min();
+  if (v >= hi) return std::numeric_limits<T>::max();
+  return static_cast<T>(std::nearbyint(v));
 }
 
 inline void write_f64(void* p, int32_t dt, double v) {

@@ -33,6 +33,13 @@ target_link_libraries(invert_graph_test PRIVATE lmflow::lmflow)
 add_dependencies(invert_graph_test flow_engine)
 add_test(NAME invert_graph_test COMMAND invert_graph_test)
 
+add_executable(numeric_boundary_test numeric_boundary_test.cc)
+target_include_directories(numeric_boundary_test PRIVATE
+  "${LMFLOW_SRC}/include" "${LMFLOW_SRC}/cpp/kernels")
+target_link_libraries(numeric_boundary_test PRIVATE lmflow::lmflow)
+add_dependencies(numeric_boundary_test flow_engine)
+add_test(NAME numeric_boundary_test COMMAND numeric_boundary_test)
+
 # ---- C++ RAII host API tests ----
 add_executable(host_raii_test host_raii_test.cc)
 target_include_directories(host_raii_test PRIVATE "${LMFLOW_SRC}/include")

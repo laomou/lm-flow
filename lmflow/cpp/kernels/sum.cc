@@ -1,6 +1,8 @@
 // sum.cc —— 有状态累加:跨包保持 total,Close 时在流尾单包位置吐出总和。
 #include "lmflow/flow.hpp"
 
+#include "integer_util.hpp"
+
 namespace {
 class SumKernel : public lmflow::Kernel {
  public:
@@ -14,7 +16,10 @@ class SumKernel : public lmflow::Kernel {
   }
   lmflow::Status Process(lmflow::Context& cc) override {
     int64_t v = 0;
-    if (cc.Input(0).AsI64(&v)) total_ += v;
+    if (cc.Input(0).AsI64(&v)) {
+      LMFLOW_RET_CHECK_MSG(cc, lmflow_numeric::checked_add_i64(total_, v, total_),
+                           "integer addition overflow");
+    }
     return lmflow::Status::Ok();  // 中途不产出
   }
   lmflow::Status Close(lmflow::Context& cc) override {
