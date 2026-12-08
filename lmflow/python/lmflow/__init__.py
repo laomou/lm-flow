@@ -335,6 +335,16 @@ class _AsyncGraphDriver:
         except RuntimeError:
             pass
 
+    def wake_waiters(self) -> None:
+        """Wake local async subscribers without cancelling the shared driver."""
+        loop = self._loop
+        if loop is None:
+            return
+        try:
+            loop.call_soon_threadsafe(self._publish)
+        except RuntimeError:
+            pass
+
     async def wait_for_change(self, generation: int) -> int:
         self.ensure_running()
         while self._generation == generation:
@@ -356,7 +366,12 @@ class _AsyncGraphDriver:
 
 
 class AsyncOutputEvents(AsyncIterator[OutputEvent]):
-    """An asynchronous, typed stream for one graph output port."""
+    """An asynchronous, typed stream for one graph output port.
+
+    The subscription is local to this object. Use ``async with`` or :meth:`aclose` when
+    stopping early so queued packets and NumPy owners are released deterministically.
+    Cancelling one :meth:`__anext__` wait does not close the subscription.
+    """
 
     def __init__(self, graph: Graph, poller: Poller) -> None:
         self._graph = graph
@@ -366,6 +381,31 @@ class AsyncOutputEvents(AsyncIterator[OutputEvent]):
     def __aiter__(self) -> AsyncOutputEvents:
         return self
 
+    async def __aenter__(self) -> AsyncOutputEvents:
+        return self
+
+    async def __aexit__(self, *args: object) -> None:
+        await self.aclose()
+
+    def _close_local(self) -> None:
+        if self._done:
+            return
+        self._done = True
+        self._poller.close()
+
+    async def aclose(self) -> None:
+        """Close only this subscription and wake any pending ``anext`` waiter.
+
+        This is idempotent. It deliberately leaves the graph and its shared asynchronous
+        driver running so other ports and :meth:`Graph.run_async` can continue.
+        """
+        if self._done:
+            return
+        self._close_local()
+        driver = self._graph._async_driver
+        if driver is not None:
+            driver.wake_waiters()
+
     async def __anext__(self) -> OutputEvent:
         if self._done:
             raise StopAsyncIteration
@@ -373,7 +413,13 @@ class AsyncOutputEvents(AsyncIterator[OutputEvent]):
         driver.ensure_running()
         generation = driver.generation
         while True:
-            packet = self._poller.try_next()
+            if self._done:
+                raise StopAsyncIteration
+            try:
+                packet = self._poller.try_next()
+            except BaseException:
+                self._close_local()
+                raise
             if packet is not None:
                 if not packet.is_empty:
                     return PacketEvent(packet)
@@ -381,14 +427,16 @@ class AsyncOutputEvents(AsyncIterator[OutputEvent]):
                     # The final bound belongs to this output, not to the whole graph.
                     # The queue is now drained; a nonblocking read surfaces any error
                     # already recorded without waiting for unrelated output streams.
-                    self._poller.try_next()
+                    try:
+                        self._poller.try_next()
+                    finally:
+                        self._close_local()
                     if self._graph.state == GraphState.TERMINATED:
                         self._graph.wait_done()
-                    self._done = True
                     return DoneEvent()
                 return TimestampBoundEvent(packet.timestamp)
             if self._graph.state == GraphState.TERMINATED:
-                self._done = True
+                self._close_local()
                 self._graph.wait_done()
                 raise StopAsyncIteration
             generation = await driver.wait_for_change(generation)
@@ -542,7 +590,8 @@ class Graph:
 
         With ``observe_timestamp_bounds=True``, the poller also receives empty packets whose
         timestamp is a monotonically advancing bound: no later data packet can have a timestamp
-        below that value. ``TS_DONE`` is the final bound.
+        below that value. ``TS_DONE`` is the final bound. Call :meth:`Poller.close` when stopping
+        early to release this local subscription deterministically.
         """
         return self._g.add_poller(port, observe_timestamp_bounds)
 
@@ -554,7 +603,9 @@ class Graph:
         wakeup callback with :meth:`run_async`, so several ports can be consumed concurrently
         without polling or displacing one another. ``DoneEvent`` ends only this output;
         await :meth:`run_async` separately for whole-graph completion and failures on other
-        branches that occur after this stream has ended.
+        branches that occur after this stream has ended. Use ``async with`` or await
+        :meth:`AsyncOutputEvents.aclose` when stopping early; cancelling one ``anext`` wait does
+        not close the subscription or cancel the shared driver.
         """
         return AsyncOutputEvents(
             self, self.add_poller(port, observe_timestamp_bounds=True)

@@ -1308,6 +1308,16 @@ with lmflow.Graph.from_yaml(CONFIG) as graph:        # with 是硬要求,见 8.3
 图必须在**解释器开始销毁之前**停掉,否则工作线程可能回调进正在析构的解释器 → 崩溃。
 因此 `Graph` 实现上下文管理器,`__del__` 只作兜底、不保证时机。文档必须强调 `with`。
 
+**异步订阅还有一层局部生命周期。** `Graph.events()` 返回的 `AsyncOutputEvents` 与
+`add_poller()` 返回的 `Poller` 都是可移除订阅;提前退出时应使用
+`async with graph.events(port) as events:` 或显式 `await events.aclose()`,直接操作 pull
+句柄则调用幂等的 `poller.close()`。关闭后新调用的 `next()` / `try_next()` 返回 `None`,
+队列中尚未释放的 Packet(包括 NumPy adoption owner)随之确定释放。`aclose()` 只唤醒本订阅
+挂起的 `anext()` 并让共享 driver 继续运行,不会取消 `run_async()` 或其他端口;取消单次
+`anext()` 等待则不等于关闭订阅,之后仍可继续迭代。原生 `Poller.close()` 与正在执行的
+`next()` 并发时,该调用持有的共享句柄会保留到 `next()` 返回后才释放,避免 use-after-free;
+需要限制等待时间时应使用 `next(timeout=...)`。
+
 ### 8.4 数据类型限制
 
 **Python 算子只能收发内建类型**(整数/浮点/布尔/字符串/bytes/`LMFlowBuffer`)。
