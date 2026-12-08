@@ -453,6 +453,8 @@ Rust 也能一等公民地写算子:实现 `lmflow::Kernel`(`get_contract`/`open
 
 `Invert` 只接受 `U8` 且 `ndim >= 2`。连续输入保持零拷贝就地取反；带行/列填充、转置、广播或负步长的非连续视图先通过 `lmflow_packet_from_buffer` 物化为连续引擎缓冲，再按全部逻辑元素取反。这样不会忽略 `strides` 或三维以上维度，也不会对重叠视图重复写同一地址；非连续输入的原外部内存保持不变。
 
+数值边界语义:BUFFER → 整型转换遇 `NaN` 写 `0`,遇 `+/-inf` 或越界有限值饱和到目标端点,其余按当前舍入模式就近取整;`INT64_MAX` 经 `double` 会舍入为 `2^63`,因此端点必须在转换前直接返回,不能先把 `double` clamp 到该值再 `static_cast`。`Scale`/`Zip`/`BatchSum`/`Sum`/`FeedbackAdd` 的 I64 加减乘使用可移植 checked 运算,溢出返回 `LMFLOW_ERR_KERNEL` 并在错误文本中带 `overflow`,不静默回绕。
+
 ---
 
 ## 6. 图与拓扑

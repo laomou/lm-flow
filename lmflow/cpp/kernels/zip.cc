@@ -1,6 +1,8 @@
 // zip.cc —— 汇合:2 进 1 出,按 tag(A/B)定位端口,时间戳对齐后两口都有值才产出和。
 #include "lmflow/flow.hpp"
 
+#include "integer_util.hpp"
+
 namespace {
 class ZipKernel : public lmflow::Kernel {
  public:
@@ -26,7 +28,10 @@ class ZipKernel : public lmflow::Kernel {
     if (!cc.Input(lhs_).AsI64(&a) || !cc.Input(rhs_).AsI64(&b)) {
       return lmflow::Status::Ok();
     }
-    cc.Emit(0, lmflow::Packet::FromI64(a + b));
+    int64_t result = 0;
+    LMFLOW_RET_CHECK_MSG(cc, lmflow_numeric::checked_add_i64(a, b, result),
+                         "integer addition overflow");
+    cc.Emit(0, lmflow::Packet::FromI64(result));
     return lmflow::Status::Ok();
   }
 

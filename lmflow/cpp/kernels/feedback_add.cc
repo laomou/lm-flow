@@ -3,6 +3,8 @@
 // 接成自环(out 回灌到本节点)时即「运行累加」:out(t) = in(t) + out(t-1)。
 #include "lmflow/flow.hpp"
 
+#include "integer_util.hpp"
+
 namespace {
 class FeedbackAddKernel : public lmflow::Kernel {
  public:
@@ -16,7 +18,10 @@ class FeedbackAddKernel : public lmflow::Kernel {
     if (!cc.Input(0).AsI64(&v)) return lmflow::Status::Ok();  // 无正向输入 → 不产出
     int64_t fb = 0;
     cc.Input(1).AsI64(&fb);  // 反馈可空(首拍 / 暂无反馈)→ 按 0
-    cc.Emit(0, lmflow::Packet::FromI64(v + fb));
+    int64_t result = 0;
+    LMFLOW_RET_CHECK_MSG(cc, lmflow_numeric::checked_add_i64(v, fb, result),
+                         "integer addition overflow");
+    cc.Emit(0, lmflow::Packet::FromI64(result));
     return lmflow::Status::Ok();
   }
 };
