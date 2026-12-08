@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <initializer_list>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "lmflow/flow.hpp"
@@ -41,12 +42,29 @@ void RunCase(lmflow::Packet packet, const std::vector<int64_t>& expected_shape,
   lmflow::Poller poller = graph.add_poller("out");
   lmflow::Input input = graph.input("in");
   if (!graph.start().ok()) throw std::runtime_error(graph.last_error());
+  if (packet.SetMetadata("frame_id", int64_t{42}) != LMFLOW_OK ||
+      packet.SetMetadata("gain", 1.5) != LMFLOW_OK ||
+      packet.SetMetadata("valid", true) != LMFLOW_OK ||
+      packet.SetMetadata("label", "invert-frame") != LMFLOW_OK) {
+    throw std::runtime_error(lmflow_last_error());
+  }
   if (!input.send(std::move(packet).At(17)).ok())
     throw std::runtime_error(lmflow_last_error());
 
   auto output = poller.next_timeout(2000);
   if (!output) throw std::runtime_error("Invert produced no output");
   if (output->Timestamp() != 17) throw std::runtime_error("Invert changed timestamp");
+
+  int64_t frame_id = 0;
+  double gain = 0.0;
+  bool valid = false;
+  const char* label = nullptr;
+  if (!output->Metadata("frame_id", &frame_id) || frame_id != 42 ||
+      !output->Metadata("gain", &gain) || gain != 1.5 ||
+      !output->Metadata("valid", &valid) || !valid ||
+      !output->Metadata("label", &label) || !label || std::string(label) != "invert-frame") {
+    throw std::runtime_error("Invert dropped or changed packet metadata");
+  }
 
   LMFlowBuffer result{};
   if (!output->AsBuffer(&result)) throw std::runtime_error("Invert output is not a buffer");

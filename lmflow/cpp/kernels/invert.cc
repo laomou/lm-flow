@@ -23,14 +23,16 @@ class InvertKernel : public lmflow::Kernel {
     // addresses (and can overrun broadcast or padded views), so materialize a
     // contiguous engine buffer first.  Contiguous inputs keep the zero-copy
     // path; copies also give overlapping/broadcast elements distinct storage.
-    if (!lmflow::BufferIsContiguous(src)) {
-      LMFlowPacket copied = lmflow_packet_from_buffer(&src, p.Timestamp());
-      if (!copied.payload) return LMFLOW_ERR_KERNEL;
-      p = lmflow::Packet::Adopt(copied);
-    }
-
     LMFlowBuffer buf{};
-    if (LMFlowStatus st = p.MakeMutableBuffer(&buf)) return st;
+    if (!lmflow::BufferIsContiguous(src)) {
+      // Keep a second payload reference alive so MakeMutableBuffer takes its
+      // copy-on-write materialization path.  Replacing the Packet with a new
+      // one would preserve the bytes but silently drop its metadata.
+      lmflow::Packet shared = p.Clone();
+      if (LMFlowStatus st = p.MakeMutableBuffer(&buf)) return st;
+    } else {
+      if (LMFlowStatus st = p.MakeMutableBuffer(&buf)) return st;
+    }
     if (!lmflow::BufferIsContiguous(buf)) return LMFLOW_ERR_INVALID_ARG;
 
     size_t count = 1;
