@@ -694,8 +694,9 @@ impl Node {
     /// 提前交付就是过早切批,那也是一种静默的语义偏差。
     ///
     /// 锁:每口**只拿一次**队列锁,把前 `size` 个时间戳快照出来,之后纯内存模拟
-    /// (ADR #36)。前缀在此期间稳定 —— 只有 `try_claim` 会 pop 且全程持 `sched`
-    /// (ADR #30),别的线程只往队尾 push。每口游标每轮至多前进 1、共 `size` 轮,
+    /// (ADR #36)。前缀在此期间稳定 —— `try_claim` 与 `fixed_size`/反馈队列的
+    /// destructive dispatch 都全程持 `sched`,后者按 consumer sched → queue 与
+    /// readiness+pop 互斥;其余队列只往队尾 push。每口游标每轮至多前进 1、共 `size` 轮,
     /// 故快照 `size` 个足够。
     pub(super) fn batch_readiness(&self, size: usize) -> Option<Ready> {
         let ports: Vec<usize> = self.forward_ports().collect();

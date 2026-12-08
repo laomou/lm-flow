@@ -292,6 +292,15 @@ impl GraphInner {
             };
             let mut dropped = 0u64;
             let mut evicted = Vec::new();
+            // fixed_size and feedback registers destructively evict the queue
+            // prefix. Serialize that mutation with try_claim's readiness+pop
+            // critical section; the lock order is always consumer sched -> queue.
+            let sched = cap.map(|_| {
+                self.nodes[node]
+                    .sched
+                    .lock()
+                    .expect("scheduler lock poisoned")
+            });
             let mut q = self.nodes[node].input_queues[port]
                 .lock()
                 .expect("queue lock poisoned");
@@ -338,8 +347,9 @@ impl GraphInner {
                     .fetch_max(depth, Ordering::Relaxed);
             }
             drop(q);
+            drop(sched);
             // Dropping a foreign payload may reenter host code; do it only after
-            // releasing the input queue lock.
+            // releasing both the input queue and consumer scheduler locks.
             drop(evicted);
             // 入队后,该口不会再来 <= 最后这个包时间戳的数据
             if let Some(last) = packets.last() {
@@ -633,8 +643,8 @@ impl GraphInner {
             // 这正是时间戳对齐的语义 —— 若无条件每口弹一个,就会把不同时刻的数据配到一起。
             // 一次临界区办三件事:读队首 ts、按需弹包、读剩余长度。
             // 原先 `front_ts` / `pop_front` / `queue_len` 各拿一次**同一把**队列锁(每口 3 次)。
-            // 安全性:全程持 `sched`,而只有 `try_claim` 会 pop(ADR #30 pop-at-claim),
-            // 别的线程只 push(追加尾部、不动队首)—— 故队首稳定。
+            // 安全性:全程持 `sched`。fixed_size/反馈队列的 destructive dispatch 也先持
+            // consumer `sched` 再锁 queue,与 readiness+pop 互斥;其余线程只 push 尾部。
             // 只取时间戳恰好等于 ts 的包;某口在该时刻没有数据是合法的(算子看到空包),
             // 这正是时间戳对齐的语义 —— 若无条件每口弹一个,就会把不同时刻的数据配到一起。
             let (popped, remaining) = {
@@ -1284,5 +1294,85 @@ mod tests {
         GraphInner::check_output_monotonic(&edge, &[packet(11)]).unwrap();
         assert!(!GraphInner::advance_published_bound(&edge, Timestamp(11)).unwrap());
         assert!(GraphInner::advance_published_bound(&edge, Timestamp(12)).unwrap());
+    }
+}
+
+#[cfg(test)]
+mod dispatch_tests {
+    use super::*;
+    use crate::kernel_api::{register_kernel, Kernel, KernelContract, KernelCtx};
+    use std::sync::{mpsc, Once};
+    use std::time::{Duration, Instant};
+
+    #[derive(Default)]
+    struct FixedSizeRaceSink;
+
+    impl Kernel for FixedSizeRaceSink {
+        fn get_contract(contract: &mut KernelContract) {
+            contract.input_any(0);
+            contract.input_any(1);
+        }
+
+        fn process(&mut self, _context: &mut KernelCtx) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    fn fixed_size_graph() -> (Graph, Arc<GraphInner>, EdgeId) {
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| register_kernel::<FixedSizeRaceSink>("FixedSizeRaceSink").unwrap());
+        let graph = Graph::from_yaml(
+            r#"
+executors: [{name: host, type: DelegatingExecutor}]
+nodes:
+  - name: sink
+    kernel: FixedSizeRaceSink
+    executor: host
+    input_ports: [a, b]
+    input_policy: {type: fixed_size, capacity: 1}
+input_ports: [a, b]
+"#,
+        )
+        .unwrap();
+        let inner = Arc::clone(&graph.inner);
+        let edge = inner
+            .edges
+            .iter()
+            .position(|edge| edge.name == "a")
+            .unwrap();
+        (graph, inner, edge)
+    }
+
+    #[test]
+    fn fixed_size_dispatch_takes_consumer_sched_before_queue() {
+        let (_graph, inner, edge) = fixed_size_graph();
+        let node = &inner.nodes[0];
+        let queue = node.input_queues[0].lock().unwrap();
+        let (started_tx, started_rx) = mpsc::channel();
+        let dispatch_inner = Arc::clone(&inner);
+        let worker = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            dispatch_inner.dispatch(edge, &[Packet::from_i64(1).at(Timestamp(0))]);
+        });
+        started_rx.recv().unwrap();
+
+        // A destructive dispatch must take sched before waiting for the queue.
+        // Holding the queue makes that ordering observable without a test hook.
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let mut sched_was_held = false;
+        while Instant::now() < deadline {
+            if node.sched.try_lock().is_err() {
+                sched_was_held = true;
+                break;
+            }
+            std::thread::yield_now();
+        }
+
+        drop(queue);
+        worker.join().unwrap();
+        assert!(
+            sched_was_held,
+            "fixed-size dispatch must acquire consumer sched before the input queue"
+        );
     }
 }

@@ -77,7 +77,7 @@
 | 33 | **`notify_activity` 只在真有等待者时才 wake**(waiters 计数与 gen 同锁) | `notify_activity` 在 `dispatch` 里是**每包每条边**调一次,而 `Condvar::notify_all` **即使没有任何等待者也会走一次 futex 系统调用**。代数递增必须保留(那是防丢唤醒的本体),但 wake 可以跳过:notifier 持锁时读到 `waiters == 0`,则任何「正要等待」的线程都还没拿到那把锁 —— 它随后会看到递增后的 `gen` 而根本不进入等待,故不丢唤醒。实测每跳边际派发成本 **763 → 279 ns(-63%)**;线程池模式只降 5~7%,因为那时宿主确实在等、那些 wake 是必要的 —— 只省掉了无用的那些 |
 | 34 | **运行统计分级**(`stats: off/basic/full`,默认 `basic`);`watchdog_ms > 0` 或 `trace_capacity > 0` 时强制 `full` | `basic` 保留状态、错误、吞吐、队列与背压等低成本诊断；`full` 再启用每次回调计时、百分位、CoW 和执行器耗时；`off` 仅保留调度正确性必需状态。这样默认不再为每次 `process` 支付两次 `Instant::now()`，又不制造 Cargo feature / ABI 变体。旧 `stats_timing: true/false` 分别兼容为 `full/basic`。watchdog 与逐次调用 trace 都依赖单次耗时，故都会强制 `full` 并说明是哪一个触发的。 |
 | 35 | **`max_in_flight == 1`(默认)时跳过按序重排的 BTreeMap;`flush_staging` 不再为整批产出建临时 `Vec`** | perf 采样(非估算)显示:`pending_flush: BTreeMap` 的每次调用插入+删除、以及 `flush_staging` 的临时 `Vec<OutputBatch>`,连带 malloc/free 共占约 13.5%。而 `max_in_flight == 1` 时同一时刻只有一次调用在飞,`seq` 必然等于 `next_flush_seq` —— 重排缓冲纯属白做,可直接接手。`dispatch` 只读 packets,故签名改 `&[Packet]`:图输入口的 `send` 不再为单包 `vec![pkt]` 分配,`staging` 的缓冲清空后放回、容量复用(不再 `finish_grow`)。实测每跳边际 279 → **236 ns**;`remove_leaf_kv` / `SpecFromIterNested` / `finish_grow` 三项从 2.96% / 1.93% / 1.13% 归零,malloc/free 总量 13.5% → 7.5% |
-| 36 | **`try_claim` 每个输入口只拿一次队列锁** | 原先每口把**同一把**队列锁拿 3 次:`front_ts`(读队首 ts)、`pop_front`、`queue_len`(算 `inputs_done`)。合成一个临界区。安全性来自 ADR #30:**只有 `try_claim` 会 pop 且全程持 `sched`**,别的线程只 push(追加尾部、不动队首),故队首稳定;`inputs_done` 那处也无差别 —— 它要求 `input_closed`,而关流后不再有 push、长度已稳定。实测每跳边际 236 → **213 ns**(pool1 -7%)。三个分支(正向口 / 反馈口 / 批处理)都合了。`readiness()` 里还有一次(它要跨口算就绪),没并 —— 要把观察值带出来会引入耦合、收益仅 ~20 ns,不值 |
+| 36 | **`try_claim` 每个输入口只拿一次队列锁** | 原先每口把**同一把**队列锁拿 3 次:`front_ts`(读队首 ts)、`pop_front`、`queue_len`(算 `inputs_done`)。合成一个临界区。安全性来自 ADR #30:**只有 `try_claim` 与 fixed_size/反馈队列的 destructive dispatch 会 pop,且两者全程持 `sched`**;dispatch 遵循 consumer `sched` → `queue`,与认领互斥,故队首稳定。其余队列只 push(追加尾部、不动队首);`inputs_done` 那处也无差别 —— 它要求 `input_closed`,而关流后不再有 push、长度已稳定。实测每跳边际 236 → **213 ns**(pool1 -7%)。三个分支(正向口 / 反馈口 / 批处理)都合了。`readiness()` 里还有一次(它要跨口算就绪),没并 —— 要把观察值带出来会引入耦合、收益仅 ~20 ns,不值 |
 | 37 | **节点级 `on_error: abort\|skip`**,默认 `abort` | 长跑实时管线里一帧坏数据不该杀掉整条流水线,而原先任何一次算子失败都终止全图。`skip` 只丢那一个包并**推进下游边界**(不推进就把一帧错误升级成整图卡死);复用「无产出也要推进边界」那条既有路径,不新写机制。有损行为绝不静默:计入 `errors` + WARN(指数退避)。**只有两个值**——不设单独的 `log`,因为 `skip` 本身一定计数并打日志。定位:能在算子内处理的就在算子内处理(返回成功不产出),`skip` 专治**管不到**的失败(契约校验、panic / C++ 异常、第三方算子)。**只管逐包失败**:`Open` / `Close` 的一次性生命周期失败不受此策略影响(打不开就该让 `start()` 失败,而非空转着每帧报错) |
 | 38 | **声明式源定速 `rate: N`(Hz)** | 源本要么内核自己写 sleep、要么灌爆下游。`rate` 让定速变成一行 YAML。当前实现把下一次 Source 调用放入执行器的延迟队列，worker 用同一 `Condvar` 定时唤醒，不为每次等待创建线程，也不在 worker 内 sleep。按本次实际开始时刻计算剩余周期，避免累积漂移 |
 | 39 | **`reset` 保留算子实例的复位重跑** | 每会话重建图 + 重跑 `open`(重载模型)是实打实的开销。reset 复用已 open 的算子跑下一轮。安全靠「静止相」:要求 `Terminated + is_idle`(与 Drop/start 同依据),故 `&self` + 内部可变即可无并发复位 —— **不用 `Arc::get_mut`**(Poller 也持 `Arc<GraphInner>`,宿主留着 poller 时拿不到独占)。不碰线程池(worker 随图存活、park 着复用)。`epoch` 不 reset(只是诊断基准)。最易漏:`Edge::last_sent`(单调性)、`GraphShared` 的 error(无现成清除路径)、`input_bounds` 回 `pre_stream` 而非 `done` |
@@ -595,6 +595,7 @@ cc.Input(0)               //        直接序号,最省事但依赖声明顺序
 >
 > **R2 —— 锁序恒为 `node.sched` → {`edge.queue`, `blocked_flush_nodes`},禁止反向。**
 > 推包路径必须「锁边 → push → **解锁边** → 再唤醒下游节点」。全局无环,故无死锁。
+> `fixed_size` 与反馈队列的 destructive dispatch 也先锁 consumer `sched`,再锁 `queue`,与 `try_claim` 的 readiness+pop 互斥;两把锁都释放后才 drop 被驱逐 payload 或推进 bound/回调宿主。
 >
 > `blocked_flush_nodes` 是「哪些节点有 `blocked_flush`」的索引,**必须与 `sched.blocked_flush`
 > 在同一把 `node.sched` 锁内一起更新**。否则会出现「索引已空、节点仍有 blocked_flush」
@@ -749,6 +750,11 @@ B 规则:**每个输入口都有 ≥1 包** → 取各口队首组成一次 `Pro
 overflow/reset 清空、以及 reset 清理输入队列,都先在队列锁内移除 Packet 并更新计数,
 释放锁后再 drop 被移除的 Packet。Foreign payload 的释放回调可能获取 GIL 或回调引擎,
 因此不得持队列锁调用;确定性回归见 `tests/payload_destructor_reentry.rs`。
+
+**`fixed_size`/反馈队列的 destructive dispatch 与认领必须互斥。** 该路径先持 consumer `sched`
+再持输入队列,覆盖 `readiness` 快照与 pop 的整个临界区,避免队首在两者之间被驱逐改变;
+非 `fixed_size` 队列仍只追加尾部。evicted Packet 在 queue 与 sched 都释放后析构。
+确定性锁序回归见 `src/graph/scheduler.rs` 的 `dispatch_tests`。
 
 **Rust observer panic 是致命错误,但在回调边界被捕获。** 普通包与时间戳边界 observer 的
 Rust 闭包若 unwind,引擎记录 `LMFLOW_ERR_KERNEL` 并停止后续通知;该错误不受节点
