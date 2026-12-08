@@ -189,6 +189,27 @@ fn register_test_kernels() {
 }
 
 #[test]
+fn single_input_batch_capacity_below_batch_size_is_rejected_at_build() {
+    register_test_kernels();
+    let error = Graph::from_yaml(
+        r#"
+nodes:
+  - { name: source, kernel: InternalBpCountingSource, output_ports: [mid] }
+  - name: batch
+    kernel: Sink
+    input_ports: [mid]
+    input_policy: { type: batch, capacity: 2 }
+    input_queues: { packets: 1 }
+"#,
+    )
+    .unwrap_err();
+    let message = error.to_string();
+    assert!(message.contains("batch size 2"), "{message}");
+    assert!(message.contains("capacity 1"), "{message}");
+    assert!(message.contains("can stall"), "{message}");
+}
+
+#[test]
 fn bounded_internal_queue_preserves_all_packets() {
     register_test_kernels();
     let graph = Graph::from_yaml(
