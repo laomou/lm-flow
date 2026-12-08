@@ -742,6 +742,15 @@ impl GraphInner {
     /// 执行一步:跑一个委托宿主回调(Process),或推进一次关流(至多一个 Close 尝试)。
     /// 返回是否真的做了事。
     pub(super) fn pump_step(&self) -> bool {
+        // A finished branch must not wait for an unrelated delegated queue to
+        // drain. Close candidates are recorded lazily, so the common no-Close
+        // path keeps its O(1) dispatch behavior.
+        if self.close_ready_count.load(Ordering::Acquire) != 0 {
+            if self.try_advance_closing() {
+                return true;
+            }
+            return self.run_one_main_task();
+        }
         self.run_one_main_task() || self.try_advance_closing()
     }
 

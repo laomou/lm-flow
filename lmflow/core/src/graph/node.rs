@@ -525,6 +525,8 @@ pub struct Node {
     pub(super) ctxs: Vec<UnsafeCell<Context>>,
     pub(super) max_in_flight: usize,
     pub(super) sched: Mutex<NodeSched>,
+    /// 已满足关闭前置条件、等待 pump 推进。只在状态变化时置位,热路径不扫描全图。
+    pub(super) close_ready: AtomicBool,
     /// 全原子,无锁 —— 见 [`NodeStats`]
     pub(super) stats: NodeStats,
     /// 每个输入口一条独立队列(见模块头注释)
