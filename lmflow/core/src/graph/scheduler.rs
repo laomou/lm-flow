@@ -131,6 +131,38 @@ impl GraphInner {
         Ok(())
     }
 
+    /// Invoke one observer without letting a safe-Rust callback unwind through
+    /// scheduler internals. A panic is a fatal graph error, but dispatch must
+    /// still return normally so reservations and invocation slots are released.
+    fn invoke_observer(&self, edge_id: EdgeId, observer: &Observer, packet: &Packet) -> bool {
+        match observer {
+            Observer::C { cb, user, .. } => {
+                let ffi = crate::ffi::borrow_packet(packet);
+                unsafe { cb(*user, ffi) };
+                true
+            }
+            Observer::Rust { callback, .. } => {
+                match catch_unwind(AssertUnwindSafe(|| callback(packet))) {
+                    Ok(()) => true,
+                    Err(payload) => {
+                        let message = payload
+                            .downcast_ref::<&str>()
+                            .map(|s| (*s).to_owned())
+                            .or_else(|| payload.downcast_ref::<String>().cloned())
+                            .unwrap_or_else(|| "non-string panic payload".to_owned());
+                        self.shared.record_error(Error::Kernel(format!(
+                            "Rust observer panicked on edge `{}`: {message}",
+                            self.edges[edge_id].name
+                        )));
+                        self.notify_activity();
+                        self.request_wakeup();
+                        false
+                    }
+                }
+            }
+        }
+    }
+
     /// 把一批包投递到边的消费者与订阅者。
     /// 把一批包投递到边的每个消费者队列。**只读 `packets`**(逐个 `clone` 引用计数),
     /// 故取切片而非 `Vec` —— 让调用方保留缓冲的所有权与容量。
@@ -171,14 +203,10 @@ impl GraphInner {
                     guard.clone()
                 }
             };
-            for o in &observers {
+            'dispatch: for observer in &observers {
                 for pkt in packets {
-                    match o {
-                        Observer::C { cb, user, .. } => {
-                            let ffi = crate::ffi::borrow_packet(pkt);
-                            unsafe { cb(*user, ffi) };
-                        }
-                        Observer::Rust { callback, .. } => callback(pkt),
+                    if !self.invoke_observer(edge_id, observer, pkt) {
+                        break 'dispatch;
                     }
                 }
             }
@@ -995,20 +1023,18 @@ impl GraphInner {
             .expect("observer list lock poisoned")
             .clone();
         for observer in &observers {
-            match observer {
+            let subscribed = match observer {
                 Observer::C {
-                    cb,
-                    user,
-                    observe_timestamp_bounds: true,
-                } => {
-                    let ffi = crate::ffi::borrow_packet(&event);
-                    unsafe { cb(*user, ffi) };
+                    observe_timestamp_bounds,
+                    ..
                 }
-                Observer::Rust {
-                    callback,
-                    observe_timestamp_bounds: true,
-                } => callback(&event),
-                Observer::C { .. } | Observer::Rust { .. } => {}
+                | Observer::Rust {
+                    observe_timestamp_bounds,
+                    ..
+                } => *observe_timestamp_bounds,
+            };
+            if subscribed && !self.invoke_observer(edge_id, observer, &event) {
+                break;
             }
         }
     }
