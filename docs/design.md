@@ -750,6 +750,12 @@ overflow/reset 清空、以及 reset 清理输入队列,都先在队列锁内移
 释放锁后再 drop 被移除的 Packet。Foreign payload 的释放回调可能获取 GIL 或回调引擎,
 因此不得持队列锁调用;确定性回归见 `tests/payload_destructor_reentry.rs`。
 
+**Rust observer panic 是致命错误,但在回调边界被捕获。** 普通包与时间戳边界 observer 的
+Rust 闭包若 unwind,引擎记录 `LMFLOW_ERR_KERNEL` 并停止后续通知;该错误不受节点
+`on_error` 影响。捕获点让 `dispatch` 正常返回,因此内部容量预留、invocation slot/seq 与全局
+`in_flight` 仍由常规调度清理路径释放,`wait_done` 返回错误而不是永久阻塞,终止后允许
+`reset`。确定性回归见 `tests/observer_panic.rs`。
+
 **为什么内部边不能直接阻塞 worker** —— 否则「扇出后再汇合」的合法 DAG 会死锁:
 
 ```
@@ -915,6 +921,7 @@ Graphviz 生成 SVG 的完整循环。
 | 共享 payload 被就地改写 | 只读视图 + CoW(§3.4) |
 | payload 跨线程析构 | R3 保证访问串行;`Send` 断言写明前提 |
 | payload 析构与队列锁/GIL 成环 | 丢弃/清空先移除并解锁,再 drop Packet;回归见 `tests/payload_destructor_reentry.rs` |
+| Rust observer panic 穿透调度器 | 回调边界捕获并记录致命错误,正常走完 slot/预留/`in_flight` 清理;回归见 `tests/observer_panic.rs` |
 | 日志回调与引擎形成锁序环 | 回调时保证不持引擎锁 |
 
 ### 7.9 执行器与线程归属
