@@ -105,7 +105,8 @@ impl PollerInner {
                     graph.wait_activity_since(before, std::time::Duration::from_millis(100));
                 }
                 PollerOverflow::DropOldest => {
-                    let dropped = if let Some(old) = queue.pop_front() {
+                    let evicted = queue.pop_front();
+                    let dropped = if let Some(old) = &evicted {
                         graph.shared.on_dequeue(old.byte_size());
                         1
                     } else {
@@ -115,6 +116,10 @@ impl PollerInner {
                     queue.push_back(packet);
                     let queued = queue.len();
                     drop(queue);
+                    // Payload destructors may reenter the engine (for example,
+                    // Python releases the GIL-dependent ndarray reference here).
+                    // Never run them while holding the poller queue lock.
+                    drop(evicted);
                     if dropped != 0 {
                         let total = self.record_dropped(dropped);
                         self.log_dropped(total, queued);
@@ -130,13 +135,16 @@ impl PollerInner {
                 }
                 PollerOverflow::Latest => {
                     let dropped = queue.len() as u64;
+                    let mut evicted = Vec::with_capacity(queue.len());
                     while let Some(old) = queue.pop_front() {
                         graph.shared.on_dequeue(old.byte_size());
+                        evicted.push(old);
                     }
                     graph.shared.on_enqueue(packet.byte_size());
                     queue.push_back(packet);
                     let queued = queue.len();
                     drop(queue);
+                    drop(evicted);
                     if dropped != 0 {
                         let total = self.record_dropped(dropped);
                         self.log_dropped(total, queued);
@@ -162,10 +170,14 @@ impl PollerInner {
 
     pub(super) fn clear(&self, graph: &GraphInner) {
         let mut queue = self.queue.lock().expect("poller lock poisoned");
-        while let Some(packet) = queue.pop_front() {
+        let discarded = std::mem::take(&mut *queue);
+        for packet in &discarded {
             graph.shared.on_dequeue(packet.byte_size());
         }
         drop(queue);
+        // A foreign payload destructor can call back into the graph or poller.
+        // Release the queue lock before dropping the discarded packets.
+        drop(discarded);
         graph.notify_activity();
     }
 
