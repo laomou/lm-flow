@@ -374,7 +374,17 @@ impl GraphInner {
             node.stats.reset();
             node.kernel.reset_stats();
             for q in &node.input_queues {
-                q.lock().expect("queue lock poisoned").clear();
+                let discarded = {
+                    let mut queue = q.lock().expect("queue lock poisoned");
+                    let discarded = std::mem::take(&mut *queue);
+                    for packet in &discarded {
+                        self.shared.on_dequeue(packet.byte_size());
+                    }
+                    discarded
+                };
+                // Payload destructors may call host code; never run them under
+                // the input queue lock (same rule as discard_queued_inputs).
+                drop(discarded);
             }
             for bytes in &node.input_queue_bytes {
                 bytes.store(0, Ordering::SeqCst);

@@ -735,6 +735,11 @@ B 规则:**每个输入口都有 ≥1 包** → 取各口队首组成一次 `Pro
 清空均同步扣减全局 packet/byte 计数。已注册 type descriptor 的自定义 Foreign payload
 按固定对象 `size` 计量;这是浅尺寸,不包含 `std::vector` 等对象内部堆分配。
 
+**丢弃/清空时的 payload 析构必须在队列锁外执行。** `fixed_size` 驱逐、Poller
+overflow/reset 清空、以及 reset 清理输入队列,都先在队列锁内移除 Packet 并更新计数,
+释放锁后再 drop 被移除的 Packet。Foreign payload 的释放回调可能获取 GIL 或回调引擎,
+因此不得持队列锁调用;确定性回归见 `tests/payload_destructor_reentry.rs`。
+
 **为什么内部边不能直接阻塞 worker** —— 否则「扇出后再汇合」的合法 DAG 会死锁:
 
 ```
@@ -899,6 +904,7 @@ Graphviz 生成 SVG 的完整循环。
 | 零输入节点自旋 | init 阶段拒绝 |
 | 共享 payload 被就地改写 | 只读视图 + CoW(§3.4) |
 | payload 跨线程析构 | R3 保证访问串行;`Send` 断言写明前提 |
+| payload 析构与队列锁/GIL 成环 | 丢弃/清空先移除并解锁,再 drop Packet;回归见 `tests/payload_destructor_reentry.rs` |
 | 日志回调与引擎形成锁序环 | 回调时保证不持引擎锁 |
 
 ### 7.9 执行器与线程归属
@@ -1055,7 +1061,8 @@ input_policy: { type: sync_set, sets: [["left", "right"], ["imu"]] }
 
 `fixed_size` 是**有意的有损**策略,且**不阻塞上游** —— 因此与「内部边不背压」(§7.5)
 并不冲突,而是其配套的内存约束手段:摄像头 30fps 而算子只跑 10fps 时,
-无界队列会让内存无限增长,**丢旧帧才是正确取舍**。
+无界队列会让内存无限增长,**丢旧帧才是正确取舍**。驱逐出的 Packet 在输入队列锁释放后
+才析构,避免 Foreign payload 释放回调重入队列查询时死锁。
 
 `batch` 把多个时间戳**攒成一批**一次交给算子(与「单包/次」相反):`process()` 里 `input_count(i)`
 给出本次批大小、`input_at(i, k)` 取第 k 个包 —— 单包策略下 `input_count` 恒 0/1,故同一套访问器
@@ -1261,8 +1268,9 @@ with lmflow.Graph.from_yaml(CONFIG) as graph:        # with 是硬要求,见 8.3
 
 `send(cv2.imread(...))` 通过 external buffer adoption 零拷贝进入图。绑定层持有 ndarray
 引用并把传入数组临时标成只读；最后一个 Packet 引用归零时，释放回调先获取 GIL，再恢复
-原 writeable 标志并 `Py_DECREF`。所有可能等待引擎线程的 Python API 都必须释放 GIL，
-否则工作线程最终释放 ndarray 时会与宿主互等。
+原 writeable 标志并 `Py_DECREF`。引擎的队列丢弃/清空路径保证在释放队列锁后才触发该回调,
+因此释放回调可安全重入 `Poller::is_empty` / `input_queue_stats` 等查询。所有可能等待引擎线程的
+Python API 都必须释放 GIL，否则工作线程最终释放 ndarray 时会与宿主互等。
 
 调用方不得通过另一个共享同一 allocation 的 numpy alias 并发修改数据。Python-owned
 buffer 以 READONLY 进入引擎，因此算子请求可写视图时会 CoW，不会改坏原数组。

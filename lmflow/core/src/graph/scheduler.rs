@@ -195,6 +195,7 @@ impl GraphInner {
                 }
             };
             let mut dropped = 0u64;
+            let mut evicted = Vec::new();
             let mut q = self.nodes[node].input_queues[port]
                 .lock()
                 .expect("queue lock poisoned");
@@ -213,6 +214,7 @@ impl GraphInner {
                             self.nodes[node].input_queue_bytes[port]
                                 .fetch_sub(old.byte_size(), Ordering::SeqCst);
                             self.shared.on_dequeue(old.byte_size());
+                            evicted.push(old);
                             dropped += 1;
                         } else {
                             break;
@@ -240,6 +242,9 @@ impl GraphInner {
                     .fetch_max(depth, Ordering::Relaxed);
             }
             drop(q);
+            // Dropping a foreign payload may reenter host code; do it only after
+            // releasing the input queue lock.
+            drop(evicted);
             // 入队后,该口不会再来 <= 最后这个包时间戳的数据
             if let Some(last) = packets.last() {
                 self.nodes[node].advance_bound(port, last.timestamp().next_allowed_in_stream());
