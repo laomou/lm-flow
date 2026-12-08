@@ -214,6 +214,7 @@ impl GraphInner {
                 ctxs,
                 max_in_flight: mif,
                 sched: Mutex::new(NodeSched::new(mif)),
+                close_ready: AtomicBool::new(false),
                 stats: NodeStats::default(),
                 input_queues: (0..ins.len())
                     .map(|_| Mutex::new(VecDeque::new()))
@@ -297,6 +298,7 @@ impl GraphInner {
             delegated_cursor: AtomicUsize::new(0),
             delegated_running: AtomicBool::new(false),
             closing_cursor: AtomicUsize::new(0),
+            close_ready_count: AtomicUsize::new(0),
             activity: (Mutex::new(Activity::default()), Condvar::new()),
             wakeup_callback: Mutex::new(None),
             wakeup_pending: AtomicBool::new(false),

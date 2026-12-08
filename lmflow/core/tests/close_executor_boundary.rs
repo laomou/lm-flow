@@ -213,3 +213,71 @@ input_ports: [a]",
     graph.wait_done_timeout(Duration::from_secs(2)).unwrap();
     assert_eq!(graph.state(), State::Terminated);
 }
+
+#[derive(Default)]
+struct CloseStarvationSink;
+
+static STARVED_CLOSES: AtomicUsize = AtomicUsize::new(0);
+
+impl Kernel for CloseStarvationSink {
+    fn get_contract(contract: &mut KernelContract) {
+        contract.input_any(0);
+    }
+
+    fn process(&mut self, _context: &mut KernelCtx) -> lmflow::Result<()> {
+        Ok(())
+    }
+
+    fn close(&mut self, _context: &mut KernelCtx) -> lmflow::Result<()> {
+        STARVED_CLOSES.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct CloseStarvationBusySink;
+
+impl Kernel for CloseStarvationBusySink {
+    fn get_contract(contract: &mut KernelContract) {
+        contract.input_any(0);
+    }
+
+    fn process(&mut self, _context: &mut KernelCtx) -> lmflow::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn delegated_close_is_not_starved_by_another_branch() {
+    common::register_test_kernels();
+    register_kernel::<CloseStarvationSink>("CloseStarvationSink").unwrap();
+    register_kernel::<CloseStarvationBusySink>("CloseStarvationBusySink").unwrap();
+    STARVED_CLOSES.store(0, Ordering::SeqCst);
+    let graph = Graph::from_yaml(
+        "max_queue_size: 1000000\nexecutors: [{name: host, type: DelegatingExecutor}]\nnodes:\n  - {kernel: CloseStarvationSink, executor: host, input_ports: [a], output_ports: []}\n  - {kernel: CloseStarvationBusySink, executor: host, input_ports: [b], output_ports: []}\ninput_ports: [a, b]",
+    )
+    .unwrap();
+    graph.start().unwrap();
+    graph
+        .input("a")
+        .unwrap()
+        .send(Packet::from_i64(1).at(Timestamp(0)))
+        .unwrap();
+    for timestamp in 0..1100 {
+        graph
+            .input("b")
+            .unwrap()
+            .send(Packet::from_i64(1).at(Timestamp(timestamp)))
+            .unwrap();
+    }
+    graph.close_all_inputs();
+
+    assert_eq!(graph.pump_steps(1000), 1000);
+    assert_eq!(
+        STARVED_CLOSES.load(Ordering::SeqCst),
+        1,
+        "a finished branch must close while another branch still has Process work"
+    );
+    graph.wait_done_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(graph.state(), State::Terminated);
+}

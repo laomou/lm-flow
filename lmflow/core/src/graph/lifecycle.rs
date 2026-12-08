@@ -42,6 +42,57 @@ impl GraphInner {
         if !self.executors[self.nodes[n].executor].is_delegating() {
             let _ = self.maybe_close(n);
         }
+        self.mark_close_candidate(n);
+    }
+
+    /// Record that a node can make Close progress without scanning the whole graph
+    /// on every delegated Process step. Readiness is monotonic until Close starts:
+    /// all inputs are closed and drained, and no invocation still owns a slot.
+    fn mark_close_candidate(&self, n: NodeId) {
+        let node = &self.nodes[n];
+        let force = self.shared.has_error() || self.shared.is_cancelled();
+        // Cheap atomic prefilter: an open input cannot become close-ready, so
+        // avoid taking the scheduler lock on the normal per-packet hot path.
+        if !force {
+            if node.is_source() {
+                if !node.source_done.load(Ordering::SeqCst) {
+                    return;
+                }
+            } else if node
+                .forward_ports()
+                .any(|port| !node.input_closed[port].load(Ordering::SeqCst))
+            {
+                return;
+            }
+        }
+        let ready = {
+            let sched = node.sched.lock().expect("scheduler lock poisoned");
+            sched.opened
+                && !sched.close_started
+                && sched.in_flight == 0
+                && (force || node.all_inputs_closed_and_drained())
+        };
+        if !ready || node.close_ready.load(Ordering::Acquire) {
+            return;
+        }
+        // Publish the count before the flag. A concurrent clear may observe the
+        // old flag and skip its decrement, but it can never make the count
+        // underflow or lose this candidate. If another mark won the CAS, undo
+        // our reservation instead.
+        self.close_ready_count.fetch_add(1, Ordering::Release);
+        if node
+            .close_ready
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            self.close_ready_count.fetch_sub(1, Ordering::Release);
+        }
+    }
+
+    fn clear_close_candidate(&self, n: NodeId) {
+        if self.nodes[n].close_ready.swap(false, Ordering::AcqRel) {
+            self.close_ready_count.fetch_sub(1, Ordering::Release);
+        }
     }
 
     /// 关流推进:所有输入已关且排空 → close 算子 → 关自己的输出边 → 递归下游。
@@ -158,6 +209,7 @@ impl GraphInner {
             self.nodes[node].advance_bound(port, Timestamp::done());
             // 关流会改变就绪判定(空口不再阻塞对齐),必须重扫
             self.schedule_node(node);
+            self.mark_close_candidate(node);
         }
         // 该边的 poller 在队列排空后即视为结束
         for p in e.pollers.lock().expect("poller list lock poisoned").iter() {
@@ -204,6 +256,7 @@ impl GraphInner {
             } else {
                 None
             };
+            self.clear_close_candidate(n);
             match self.maybe_close(n) {
                 CloseAdvance::NotReady => continue,
                 CloseAdvance::Completed | CloseAdvance::Blocked => {
@@ -409,6 +462,7 @@ impl GraphInner {
                 *sc = NodeSched::new(node.max_in_flight);
                 sc.opened = opened;
             }
+            node.close_ready.store(false, Ordering::Release);
             node.stats.reset();
             node.kernel.reset_stats();
             for q in &node.input_queues {
@@ -463,6 +517,7 @@ impl GraphInner {
         self.delegated_cursor.store(0, Ordering::Relaxed);
         self.delegated_running.store(false, Ordering::Release);
         self.closing_cursor.store(0, Ordering::Relaxed);
+        self.close_ready_count.store(0, Ordering::Release);
         self.wakeup_pending.store(false, Ordering::Release);
         self.wakeup_generation.store(0, Ordering::Release);
         {

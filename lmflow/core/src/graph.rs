@@ -88,6 +88,8 @@ pub struct GraphInner {
     delegated_running: AtomicBool,
     /// 关流扫描游标。每次 pump 最多关闭一个节点,从上次位置继续避免饥饿。
     closing_cursor: AtomicUsize,
+    /// 已满足关闭前置条件、等待 pump 推进的节点数。避免只要有委托 Process 就跳过 Close。
+    close_ready_count: AtomicUsize,
     /// 有任何进展时唤醒阻塞中的宿主线程(取到输出、节点关闭、出错、任务入队)
     activity: (Mutex<Activity>, Condvar),
     /// 事件循环唤醒回调。只负责通知宿主“该进引擎推进了”，不得承载实际工作。
