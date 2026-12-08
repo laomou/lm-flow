@@ -58,6 +58,10 @@ use crate::timestamp::Timestamp;
 /// `Default` is how the engine constructs an instance (`T::default()` at create time); real
 /// initialisation — reading node options, allocating long-lived state — belongs in
 /// [`open`](Kernel::open). Only [`process`](Kernel::process) is required.
+///
+/// Graph-registered kernels must be `Send`: their instances can be created, opened, executed and
+/// destroyed on different worker threads. Callbacks receive `&mut self`, so the engine serialises
+/// them and rejects `max_in_flight > 1` for kernels registered through this adapter.
 pub trait Kernel: Default + 'static {
     /// Declare port types and required side packets. Optional: declaring nothing means every
     /// port accepts any payload type.
@@ -348,7 +352,25 @@ unsafe extern "C" fn tramp_close<T: Kernel>(self_: *mut c_void, ctx: *mut c_void
 ///
 /// Call once **before [`Graph::from_yaml`](crate::Graph::from_yaml)**; YAML then refers to it as
 /// `kernel: name`. Registering a name twice is an error, as it is for the built-ins.
-pub fn register_kernel<T: Kernel>(name: &str) -> Result<()> {
+///
+/// `T` must be `Send` because the engine may move the instance between worker threads. The
+/// adapter calls back with `&mut self`; configuring `max_in_flight > 1` for such a node is rejected
+/// at graph construction rather than allowing aliased mutable callbacks.
+///
+/// ```compile_fail
+/// use lmflow::{register_kernel, Kernel, KernelCtx};
+///
+/// struct NotSend(std::rc::Rc<()>);
+///
+/// impl Kernel for NotSend {
+///     fn process(&mut self, _: &mut KernelCtx) -> lmflow::Result<()> {
+///         Ok(())
+///     }
+/// }
+///
+/// register_kernel::<NotSend>("NotSend");
+/// ```
+pub fn register_kernel<T: Kernel + Send>(name: &str) -> Result<()> {
     let vt = KernelVTable {
         create: Some(tramp_create::<T>),
         get_contract: Some(tramp_get_contract::<T>),
