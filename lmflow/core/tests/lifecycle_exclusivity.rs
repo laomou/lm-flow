@@ -13,40 +13,37 @@ use lmflow::{
 };
 
 struct TestGate {
-    entered: Mutex<bool>,
-    released: Mutex<bool>,
+    state: Mutex<(bool, bool)>,
     changed: Condvar,
 }
 
 impl TestGate {
     fn new() -> Self {
         Self {
-            entered: Mutex::new(false),
-            released: Mutex::new(false),
+            state: Mutex::new((false, false)),
             changed: Condvar::new(),
         }
     }
 
     fn enter_and_wait(&self) {
-        *self.entered.lock().unwrap() = true;
+        let mut state = self.state.lock().unwrap();
+        state.0 = true;
         self.changed.notify_all();
-        let mut released = self.released.lock().unwrap();
-        while !*released {
-            released = self.changed.wait(released).unwrap();
+        while !state.1 {
+            state = self.changed.wait(state).unwrap();
         }
     }
 
     fn wait_until_entered(&self, timeout: Duration) -> bool {
-        let entered = self.entered.lock().unwrap();
-        let (entered, _) = self
+        let (state, _) = self
             .changed
-            .wait_timeout_while(entered, timeout, |entered| !*entered)
+            .wait_timeout_while(self.state.lock().unwrap(), timeout, |state| !state.0)
             .unwrap();
-        *entered
+        state.0
     }
 
     fn release(&self) {
-        *self.released.lock().unwrap() = true;
+        self.state.lock().unwrap().1 = true;
         self.changed.notify_all();
     }
 }
