@@ -527,12 +527,13 @@ pub struct Graph {
 | 状态 | 允许的操作 |
 |---|---|
 | `Created` | `init_from_yaml`、`free` |
-| `Initialized` | `add_poller`、`observe`、`input`(取句柄)、`start`、`free` |
+| `Initialized` | `set_side_packet`、`add_poller`、`observe`、`input`(取句柄)、`start`、`free` |
 | `Running` | `send`/`try_send`、`poller_next_status*`、`close_input`、`close_all_inputs`、`cancel`、`wait_done*`、`dump`、`queue_depth` |
 | `Draining` | 同 `Running`,但 `send` 返回 `LMFLOW_ERR_CLOSED` |
-| `Terminated` | `wait_done*`(立即返回)、`last_error`、`dump`、`free` |
+| `Terminated` | `wait_done*`(立即返回)、`last_error`、`dump`、`reset`、`free` |
 
 - 其它组合返回 **`LMFLOW_ERR_STATE`**(如 `start` 两次、未 `start` 就 `send`)。
+- `start` / `reset` 在**整个操作期间**(包括 `open` 等用户回调)持有图级生命周期互斥令牌。并发或重入的 `start` / `reset`,以及在 `start` 进行期间调用 `set_side_packet` / `add_poller` / `observe`,都立即返回 `LMFLOW_ERR_STATE`,不会阻塞等待。生命周期令牌独立于状态锁与调度锁,只负责生命周期互斥,不改变各 API内部的锁顺序。
 - **`add_poller` / `observe` 必须在 `start` 之前**,否则可能丢失已产出的包。
 - **重跑已支持**(§7.13):`Terminated` 后可 `reset` 复位重跑(保留算子实例);或 `free` 释放。
 
@@ -1165,6 +1166,8 @@ output_ports: [out]
 `Terminated` 后 `reset` 可把图复位为可再次 `start`,**保留已 open 的算子实例** —— 省掉每会话重建图 + 重跑 `open`(如重新加载模型)的开销。处理完视频 A 再处理 B,不必重建整张图。
 
 **前提**:图须 `Terminated` 且静止(`is_idle`,没有 worker 还在算子里),否则返回 `Error::State`。宿主通常先 `wait_done()`。这条静止依据与 `Drop` / `start` 用的是同一个 —— `in_flight == 0` 且 `main_queue` 空 ⇒ 没有 worker 在 `run_node` 中途,故复位无并发。
+
+`reset` 与 `start` 还共享图级生命周期互斥令牌,覆盖从状态检查到复位完成的整个过程;并发或重入调用立即返回 `Error::State`,不会相互等待。令牌只负责生命周期互斥,不替代静止校验,也不改变复位内部的锁顺序。
 
 **不碰线程池**:worker 随图存活、静止时都 park 在 condvar 上、`stop` 仍为 false,下一轮 `start` 直接复用;shutdown + join 只发生在 `Drop`。这也意味着 reset 不付重建线程的代价。
 

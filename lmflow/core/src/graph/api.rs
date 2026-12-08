@@ -45,6 +45,7 @@ impl GraphInner {
         observer: Observer,
         observe_timestamp_bounds: bool,
     ) -> Result<()> {
+        let _registration = self.try_registration("observe")?;
         if self.state() != State::Initialized {
             return Err(Error::State(
                 "observe must be called before start, otherwise already-produced packets are missed".into(),

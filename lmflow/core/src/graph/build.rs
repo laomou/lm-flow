@@ -12,7 +12,7 @@ use std::cell::UnsafeCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::Instant;
 
 use crate::config::{diagnostic_node_path, GraphConfig, GraphPlan, StatsLevel};
@@ -298,6 +298,7 @@ impl GraphInner {
             output_by_name,
             edge_by_name,
             state: Mutex::new(State::Initialized),
+            lifecycle: RwLock::new(()),
             executors,
             in_flight: AtomicUsize::new(0),
             delegated_cursor: AtomicUsize::new(0),

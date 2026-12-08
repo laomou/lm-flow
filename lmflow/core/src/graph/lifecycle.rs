@@ -206,6 +206,7 @@ impl GraphInner {
         }
     }
     pub(super) fn start(self: &Arc<Self>) -> Result<()> {
+        let _lifecycle = self.try_lifecycle_op("start")?;
         let st = self.state();
         if st != State::Initialized {
             return Err(Error::State(format!(
@@ -318,6 +319,7 @@ impl GraphInner {
     /// **不碰线程池**:worker 随图存活、此刻都 park 在 condvar 上、`stop` 仍为 false,
     /// 下一轮 `start` 直接复用(见 executor.rs 模块头);shutdown+join 只发生在 Drop。
     pub(super) fn reset(&self) -> Result<()> {
+        let _lifecycle = self.try_lifecycle_op("reset")?;
         // 1. 校验静止。in_flight==0 且委托队列为空 ⇒ 没有 worker 在 run_node 中途,
         //    故下面所有「无并发」的复位都成立(与 Drop / start 用同一条静止依据)。
         {
