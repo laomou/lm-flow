@@ -297,6 +297,7 @@ impl Graph {
         options: Option<PollerOptions>,
         observe_timestamp_bounds: bool,
     ) -> Result<Poller> {
+        let _registration = self.inner.try_registration("add_poller")?;
         let state = self.state();
         if state != State::Initialized {
             return Err(Error::State(format!(

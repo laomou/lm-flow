@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Instant;
 
 use crate::config::{GraphConfig, StatsLevel};
@@ -76,6 +76,8 @@ pub struct GraphInner {
     output_by_name: BTreeMap<String, EdgeId>,
     edge_by_name: BTreeMap<String, EdgeId>,
     state: Mutex<State>,
+    /// `start` / `reset` 全程独占；注册类 API 取共享读锁，避免 check-then-act 竞争。
+    lifecycle: RwLock<()>,
     /// 所有执行器；委托执行器自持交还宿主线程执行的任务队列。
     executors: Vec<Executor>,
     /// 已投递到执行器、尚未跑完的任务数。用于「是否空闲」与终止判定。
@@ -111,6 +113,28 @@ pub struct GraphInner {
 }
 
 impl GraphInner {
+    /// Acquire the graph-wide lifecycle token without blocking. The write guard
+    /// is held for the whole start/reset operation, including user callbacks, so
+    /// a reentrant or concurrent lifecycle call fails fast instead of deadlocking.
+    pub(super) fn try_lifecycle_op(&self, operation: &str) -> Result<RwLockWriteGuard<'_, ()>> {
+        self.lifecycle.try_write().map_err(|_| {
+            Error::State(format!(
+                "cannot {operation} while another graph lifecycle operation is in progress"
+            ))
+        })
+    }
+
+    /// Registration may run concurrently with other registrations, but not with
+    /// start/reset. This closes the check-then-act window without serialising
+    /// independent pre-start setup calls.
+    pub(super) fn try_registration(&self, operation: &str) -> Result<RwLockReadGuard<'_, ()>> {
+        self.lifecycle.try_read().map_err(|_| {
+            Error::State(format!(
+                "cannot {operation} while another graph lifecycle operation is in progress"
+            ))
+        })
+    }
+
     #[inline]
     fn basic_stats(&self) -> bool {
         self.stats_level != StatsLevel::Off
@@ -179,6 +203,7 @@ impl Graph {
 
     /// 注入常量输入。必须在 `start` 之前。
     pub fn set_side_packet(&self, name: &str, pkt: Packet) -> Result<()> {
+        let _registration = self.inner.try_registration("set_side_packet")?;
         if self.state() != State::Initialized {
             return Err(Error::State(
                 "side packets must be injected before start".into(),
