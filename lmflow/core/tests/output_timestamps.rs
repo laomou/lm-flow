@@ -1,4 +1,5 @@
-use lmflow::{register_kernel, Graph, Kernel, KernelCtx, Packet, Timestamp};
+use lmflow::{register_kernel, Graph, Kernel, KernelCtx, Packet, State, Timestamp};
+use std::mem::ManuallyDrop;
 use std::sync::Once;
 use std::time::Duration;
 
@@ -109,6 +110,11 @@ fn legal_outputs_and_process_inheritance_still_work() {
             if on_close && ts == Timestamp::unset() {
                 continue;
             }
+            // With no process output, the empty flush publishes the next input
+            // bound (8). A later close output may equal but not precede it.
+            if on_close && ts < Timestamp(8) {
+                continue;
+            }
             let g = graph(ts, on_close);
             let out = g.add_poller("out").unwrap();
             send_and_close(&g);
@@ -123,4 +129,126 @@ fn legal_outputs_and_process_inheritance_still_work() {
             assert!(out.try_next().is_none());
         }
     }
+}
+
+#[derive(Default)]
+struct EmitInvalidSequence;
+
+impl Kernel for EmitInvalidSequence {
+    fn process(&mut self, c: &mut KernelCtx) -> lmflow::Result<()> {
+        c.emit(0, Packet::from_i64(1).at(Timestamp(10)))?;
+        if c.option_bool("regress", false) {
+            c.emit(0, Packet::from_i64(2).at(Timestamp(9)))?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(debug_assertions)]
+fn invalid_sequence_graph(regress: bool) -> Graph {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        register_kernel::<EmitInvalidSequence>("EmitInvalidSequence").unwrap();
+    });
+
+    Graph::from_yaml(&format!(
+        r#"
+executors: [{{name: pool, type: ThreadPoolExecutor, num_threads: 2}}]
+nodes:
+  - name: emitter
+    kernel: EmitInvalidSequence
+    executor: pool
+    input_ports: [in]
+    output_ports: [out]
+    on_error: skip
+    options: {{regress: {regress}}}
+input_ports: [in]
+output_ports: [out]
+"#
+    ))
+    .unwrap()
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn invalid_internal_output_timestamps_are_reported_without_hanging() {
+    for regress in [false, true] {
+        let mut graph = ManuallyDrop::new(invalid_sequence_graph(regress));
+        graph.start().unwrap();
+        let input_count = if regress { 1 } else { 2 };
+        for timestamp in 0..input_count {
+            graph
+                .input("in")
+                .unwrap()
+                .send(Packet::from_i64(1).at(Timestamp(timestamp)))
+                .unwrap();
+        }
+        graph.close_all_inputs();
+
+        let result = graph.wait_done_timeout(Duration::from_secs(5));
+        let error = match result {
+            Ok(()) => {
+                // A regression that leaks scheduler state would make Graph::drop hang.
+                unsafe { std::mem::forget(std::ptr::read(&*graph)) };
+                panic!("invalid internal timestamps must fail the graph (regress={regress})");
+            }
+            Err(error) => error,
+        };
+        if graph.state() != State::Terminated {
+            unsafe { std::mem::forget(std::ptr::read(&*graph)) };
+            panic!("graph did not terminate after invalid timestamps: {error}");
+        }
+        let expected = if regress {
+            "timestamps must be monotonic"
+        } else {
+            "behind published bound 11"
+        };
+        assert!(
+            error.to_string().contains("node `emitter`") && error.to_string().contains(expected),
+            "unexpected error: {error}"
+        );
+
+        if let Err(error) = graph.reset() {
+            unsafe { std::mem::forget(std::ptr::read(&*graph)) };
+            panic!("reset after timestamp failure did not succeed: {error}");
+        }
+        assert_eq!(graph.state(), State::Initialized);
+        unsafe { ManuallyDrop::drop(&mut graph) };
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn close_output_behind_implicit_bound_is_reported_without_hanging() {
+    let mut graph = ManuallyDrop::new(graph(Timestamp(7), true));
+    graph.start().unwrap();
+    graph
+        .input("in")
+        .unwrap()
+        .send(Packet::from_i64(1).at(Timestamp(7)))
+        .unwrap();
+    graph.close_all_inputs();
+
+    let result = graph.wait_done_timeout(Duration::from_secs(5));
+    let error = match result {
+        Ok(()) => {
+            unsafe { std::mem::forget(std::ptr::read(&*graph)) };
+            panic!("close output behind an implicit bound must fail the graph");
+        }
+        Err(error) => error,
+    };
+    if graph.state() != State::Terminated {
+        unsafe { std::mem::forget(std::ptr::read(&*graph)) };
+        panic!("graph did not terminate after bound violation: {error}");
+    }
+    assert!(
+        error.to_string().contains("behind published bound 8"),
+        "unexpected error: {error}"
+    );
+
+    if let Err(error) = graph.reset() {
+        unsafe { std::mem::forget(std::ptr::read(&*graph)) };
+        panic!("reset after bound failure did not succeed: {error}");
+    }
+    unsafe { ManuallyDrop::drop(&mut graph) };
 }

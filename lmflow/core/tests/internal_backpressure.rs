@@ -123,8 +123,9 @@ struct Burst;
 impl Kernel for Burst {
     fn process(&mut self, context: &mut KernelCtx) -> lmflow::Result<()> {
         let packet = context.input(0).cloned().unwrap();
+        let timestamp = packet.timestamp();
         context.emit(0, packet.clone())?;
-        context.emit(0, packet)
+        context.emit(0, packet.at(timestamp.next_allowed_in_stream()))
     }
 }
 
