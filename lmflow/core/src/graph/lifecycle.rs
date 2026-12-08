@@ -375,6 +375,14 @@ impl GraphInner {
                 .expect("blocked flush lock poisoned")
                 .insert(i);
         }
+
+        // Inputs may already be closed and drained before start. Their nodes
+        // become close-ready as soon as Open completes, but no Process finish
+        // will run to publish the lazy candidate. Register them before exposing
+        // Running so an unrelated busy branch cannot starve their Close callbacks.
+        for i in 0..self.nodes.len() {
+            self.mark_close_candidate(i);
+        }
         self.set_state(State::Running);
         self.run_started_us
             .store(self.epoch_us().saturating_add(1), Ordering::Relaxed);

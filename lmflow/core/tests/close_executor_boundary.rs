@@ -248,36 +248,44 @@ impl Kernel for CloseStarvationBusySink {
 }
 
 #[test]
-fn delegated_close_is_not_starved_by_another_branch() {
+fn delegated_close_is_not_starved_regardless_of_close_order() {
     common::register_test_kernels();
     register_kernel::<CloseStarvationSink>("CloseStarvationSink").unwrap();
     register_kernel::<CloseStarvationBusySink>("CloseStarvationBusySink").unwrap();
-    STARVED_CLOSES.store(0, Ordering::SeqCst);
-    let graph = Graph::from_yaml(
-        "max_queue_size: 1000000\nexecutors: [{name: host, type: DelegatingExecutor}]\nnodes:\n  - {kernel: CloseStarvationSink, executor: host, input_ports: [a], output_ports: []}\n  - {kernel: CloseStarvationBusySink, executor: host, input_ports: [b], output_ports: []}\ninput_ports: [a, b]",
-    )
-    .unwrap();
-    graph.start().unwrap();
-    graph
-        .input("a")
-        .unwrap()
-        .send(Packet::from_i64(1).at(Timestamp(0)))
-        .unwrap();
-    for timestamp in 0..1100 {
-        graph
-            .input("b")
-            .unwrap()
-            .send(Packet::from_i64(1).at(Timestamp(timestamp)))
-            .unwrap();
-    }
-    graph.close_all_inputs();
 
-    assert_eq!(graph.pump_steps(1000), 1000);
-    assert_eq!(
-        STARVED_CLOSES.load(Ordering::SeqCst),
-        1,
-        "a finished branch must close while another branch still has Process work"
-    );
-    graph.wait_done_timeout(Duration::from_secs(2)).unwrap();
-    assert_eq!(graph.state(), State::Terminated);
+    for close_before_start in [false, true] {
+        STARVED_CLOSES.store(0, Ordering::SeqCst);
+        let graph = Graph::from_yaml(
+            "max_queue_size: 1000000\nexecutors: [{name: host, type: DelegatingExecutor}]\nnodes:\n  - {kernel: CloseStarvationSink, executor: host, input_ports: [a], output_ports: []}\n  - {kernel: CloseStarvationBusySink, executor: host, input_ports: [b], output_ports: []}\ninput_ports: [a, b]",
+        )
+        .unwrap();
+        if close_before_start {
+            graph.close_input("a").unwrap();
+        }
+        graph.start().unwrap();
+        if !close_before_start {
+            graph
+                .input("a")
+                .unwrap()
+                .send(Packet::from_i64(1).at(Timestamp(0)))
+                .unwrap();
+        }
+        for timestamp in 0..1100 {
+            graph
+                .input("b")
+                .unwrap()
+                .send(Packet::from_i64(1).at(Timestamp(timestamp)))
+                .unwrap();
+        }
+        graph.close_all_inputs();
+
+        assert_eq!(graph.pump_steps(1000), 1000);
+        assert_eq!(
+            STARVED_CLOSES.load(Ordering::SeqCst),
+            1,
+            "a finished branch must close while another branch still has Process work (close_before_start={close_before_start})"
+        );
+        graph.wait_done_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(graph.state(), State::Terminated);
+    }
 }
