@@ -2,10 +2,46 @@ mod common;
 
 use std::ffi::{c_char, CStr};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, Once};
 use std::time::Duration;
 
 use lmflow::{register_kernel, Graph, Kernel, KernelContract, KernelCtx, Packet, Timestamp};
+
+mod parallel_pass_through {
+    use super::*;
+    use lmflow::ffi::{
+        lmflow_ctx_forward, lmflow_register_kernel, LMFlowContext, LMFlowKernelVTable,
+    };
+    use std::ffi::{c_void, CString};
+
+    unsafe extern "C" fn create(_factory: *mut c_void) -> *mut c_void {
+        std::ptr::null_mut()
+    }
+
+    unsafe extern "C" fn process(_self: *mut c_void, ctx: *mut LMFlowContext) -> i32 {
+        // C ABI kernels are explicitly responsible for thread safety. This stateless
+        // pass-through can be invoked concurrently by max_in_flight > 1 slots.
+        unsafe { lmflow_ctx_forward(ctx, 0, 0) };
+        0
+    }
+
+    pub fn register() {
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| {
+            let vt = LMFlowKernelVTable {
+                create: Some(create),
+                get_contract: None,
+                open: None,
+                process: Some(process),
+                close: None,
+                destroy: None,
+            };
+            let name = CString::new("InternalBpParallelPass").unwrap();
+            let rc = unsafe { lmflow_register_kernel(name.as_ptr(), &vt, std::ptr::null_mut()) };
+            assert_eq!(rc, 0, "failed to register InternalBpParallelPass");
+        });
+    }
+}
 
 static LOG_TEST_LOCK: Mutex<()> = Mutex::new(());
 static BACKPRESSURE_LOGS: Mutex<Vec<(i32, String)>> = Mutex::new(Vec::new());
@@ -140,6 +176,7 @@ impl Kernel for PortJoinCount {
 
 fn register_test_kernels() {
     common::register_test_kernels();
+    parallel_pass_through::register();
     let _ = register_kernel::<SlowPass>("InternalBpSlowPass");
     let _ = register_kernel::<CountingSource>("InternalBpCountingSource");
     let _ = register_kernel::<Duplicate>("InternalBpDuplicate");
@@ -647,7 +684,7 @@ fn max_in_flight_backpressure_stats_remain_consistent() {
 executors:
   - { name: pool, num_threads: 4 }
 nodes:
-  - { name: producer, kernel: PassThrough, input_ports: [in], output_ports: [mid], executor: pool, max_in_flight: 4 }
+  - { name: producer, kernel: InternalBpParallelPass, input_ports: [in], output_ports: [mid], executor: pool, max_in_flight: 4 }
   - { name: consumer, kernel: InternalBpSlowPass, input_ports: [mid], output_ports: [out], executor: pool, input_queues: { packets: 2 } }
 input_ports: [in]
 output_ports: [out]
@@ -685,8 +722,8 @@ fn wait_done_does_not_mistake_claimed_pool_work_for_idle() {
 executors:
   - { name: pool, num_threads: 4 }
 nodes:
-  - { name: producer, kernel: PassThrough, input_ports: [in], output_ports: [mid], executor: pool, max_in_flight: 4 }
-  - { name: consumer, kernel: PassThrough, input_ports: [mid], output_ports: [out], executor: pool, max_in_flight: 4 }
+  - { name: producer, kernel: InternalBpParallelPass, input_ports: [in], output_ports: [mid], executor: pool, max_in_flight: 4 }
+  - { name: consumer, kernel: InternalBpParallelPass, input_ports: [mid], output_ports: [out], executor: pool, max_in_flight: 4 }
 input_ports: [in]
 output_ports: [out]
 "#,
@@ -717,7 +754,7 @@ fn wait_done_does_not_mistake_executor_completion_for_stable_idle() {
 executors:
   - { name: pool, num_threads: 4 }
 nodes:
-  - { name: producer, kernel: PassThrough, input_ports: [in], output_ports: [mid], executor: pool, max_in_flight: 4 }
+  - { name: producer, kernel: InternalBpParallelPass, input_ports: [in], output_ports: [mid], executor: pool, max_in_flight: 4 }
   - { name: consumer, kernel: InternalBpSlowPass, input_ports: [mid], output_ports: [out], executor: pool, input_queues: { packets: 2 } }
 input_ports: [in]
 output_ports: [out]
