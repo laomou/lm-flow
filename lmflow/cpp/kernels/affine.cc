@@ -30,6 +30,7 @@ class AffineKernel : public lmflow::Kernel {
     const int32_t out_dt = out_dt_ >= 0 ? out_dt_ : in.dtype;  // 默认同输入 dtype
     LMFlowBuffer out{};
     lmflow::Packet p = lmflow::Packet::NewBuffer(in.ndim, in.shape, out_dt, &out);
+    LMFLOW_RET_CHECK_MSG(cc, !p.IsEmpty(), "failed to allocate output buffer");
     const int64_t n = lmflow_bufutil::elem_count(in);
     const size_t is = lmflow_dtype_size(in.dtype), os = lmflow_dtype_size(out_dt);
     const auto* src = static_cast<const uint8_t*>(in.data);

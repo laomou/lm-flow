@@ -455,6 +455,8 @@ Rust 也能一等公民地写算子:实现 `lmflow::Kernel`(`get_contract`/`open
 
 数值边界语义:BUFFER → 整型转换遇 `NaN` 写 `0`,遇 `+/-inf` 或越界有限值饱和到目标端点,其余按当前舍入模式就近取整;`INT64_MAX` 经 `double` 会舍入为 `2^63`,因此端点必须在转换前直接返回,不能先把 `double` clamp 到该值再 `static_cast`。`Scale`/`Zip`/`BatchSum`/`Sum`/`FeedbackAdd` 的 I64 加减乘使用可移植 checked 运算,溢出返回 `LMFLOW_ERR_KERNEL` 并在错误文本中带 `overflow`,不静默回绕。
 
+`Cast`/`Affine`/`Clamp` 在输出 `BUFFER` 分配失败时立即返回 `LMFLOW_ERR_KERNEL`,错误文本带 `failed to allocate output buffer`;不会继续用空 `data` 指针做 typed 写入。该路径由 `cpp/tests/buffer_allocation_failure_test.cc` 通过编译期替换分配函数做确定性故障注入。
+
 ---
 
 ## 6. 图与拓扑
