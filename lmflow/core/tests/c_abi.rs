@@ -630,6 +630,120 @@ fn buffer_alloc_view_and_cow() {
 }
 
 #[test]
+fn buffer_storage_is_aligned_for_every_dtype() {
+    for dtype in 0..=8 {
+        let alignment = lmflow_dtype_align(dtype);
+        assert!(alignment > 0, "dtype {} has no alignment", dtype);
+
+        let mut owned = lmflow::BufferData::new(&[2, 3], dtype).unwrap();
+        assert_eq!(owned.bytes.as_ptr() as usize % alignment, 0);
+        owned.bytes.fill(0x5a);
+        let cloned = owned.clone();
+        assert_eq!(cloned.bytes.as_ptr() as usize % alignment, 0);
+        assert_eq!(&cloned.bytes[..], &owned.bytes[..]);
+
+        unsafe {
+            let shape = [2i64, 3];
+            let mut view = LMFlowBuffer::default();
+            let mut packet = lmflow_packet_new_buffer(2, shape.as_ptr(), dtype, 0, &mut view);
+            assert!(!packet.payload.is_null(), "{}", last_error());
+            assert_eq!(view.data as usize % alignment, 0);
+
+            let mut shared = lmflow_packet_clone(&packet);
+            let mut mutable_view = LMFlowBuffer::default();
+            assert_eq!(
+                lmflow_packet_make_mutable_buffer(&mut shared, &mut mutable_view),
+                0
+            );
+            assert_ne!(mutable_view.data, view.data, "CoW must copy when shared");
+            assert_eq!(mutable_view.data as usize % alignment, 0);
+
+            lmflow_packet_drop(&mut shared);
+            lmflow_packet_drop(&mut packet);
+        }
+    }
+    assert_eq!(lmflow_dtype_align(-1), 0);
+}
+
+#[test]
+fn adopt_rejects_misaligned_data_without_releasing_owner() {
+    unsafe {
+        let values = [1.25f64, 2.5];
+        let mut bytes = vec![0u8; 32];
+        let data = bytes.as_mut_ptr().add(1);
+        std::ptr::copy_nonoverlapping(values.as_ptr() as *const u8, data, 16);
+        let releases = Arc::new(AtomicUsize::new(0));
+        let owner = Box::new(AdoptedBufferOwner {
+            bytes,
+            releases: releases.clone(),
+        });
+        let user_data = Box::into_raw(owner) as *mut c_void;
+        let source = LMFlowBuffer {
+            data: data as *mut c_void,
+            shape: [2, 0, 0, 0, 0, 0, 0, 0],
+            strides: [8, 0, 0, 0, 0, 0, 0, 0],
+            ndim: 1,
+            dtype: 8, /* F64 */
+            flags: 0,
+            ..Default::default()
+        };
+
+        let packet =
+            lmflow_packet_adopt_buffer(&source, 0, Some(release_adopted_buffer), user_data);
+        assert!(packet.payload.is_null(), "misaligned adopt must fail");
+        assert!(last_error().contains("data pointer is not aligned"));
+        assert_eq!(releases.load(Ordering::SeqCst), 0);
+
+        // from_buffer 的逐字节拷贝路径必须接受同一块未对齐内存,并返回对齐副本。
+        let mut copied = lmflow_packet_from_buffer(&source, 0);
+        assert!(!copied.payload.is_null(), "{}", last_error());
+        let mut view = LMFlowBuffer::default();
+        assert!(lmflow_packet_as_buffer(&copied, &mut view));
+        assert_eq!(view.data as usize % std::mem::align_of::<f64>(), 0);
+        assert_eq!(
+            std::slice::from_raw_parts(view.data as *const f64, 2),
+            &values
+        );
+        lmflow_packet_drop(&mut copied);
+
+        // adopt 失败不转移所有权,调用方仍负责释放 owner。
+        drop(Box::from_raw(user_data as *mut AdoptedBufferOwner));
+    }
+}
+
+#[test]
+fn adopt_rejects_misaligned_active_stride_without_releasing_owner() {
+    unsafe {
+        let releases = Arc::new(AtomicUsize::new(0));
+        let mut owner = Box::new(AdoptedBufferOwner {
+            bytes: vec![0u8; 32],
+            releases: releases.clone(),
+        });
+        let data = owner.bytes.as_mut_ptr() as *mut c_void;
+        let user_data = Box::into_raw(owner) as *mut c_void;
+        let source = LMFlowBuffer {
+            data,
+            shape: [1, 2, 0, 0, 0, 0, 0, 0],
+            strides: [0, 9, 0, 0, 0, 0, 0, 0],
+            ndim: 2,
+            dtype: 8, /* F64 */
+            flags: 0,
+            ..Default::default()
+        };
+
+        let packet =
+            lmflow_packet_adopt_buffer(&source, 0, Some(release_adopted_buffer), user_data);
+        assert!(
+            packet.payload.is_null(),
+            "misaligned stride adopt must fail"
+        );
+        assert!(last_error().contains("stride[1] 9 is not a multiple"));
+        assert_eq!(releases.load(Ordering::SeqCst), 0);
+        drop(Box::from_raw(user_data as *mut AdoptedBufferOwner));
+    }
+}
+
+#[test]
 fn uninitialized_buffer_preserves_caller_writes() {
     unsafe {
         let shape = [2i64, 3];

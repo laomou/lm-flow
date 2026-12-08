@@ -27,6 +27,7 @@
 #include <pybind11/stl.h>
 
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -347,8 +348,9 @@ class Packet {
     return new Packet(lmflow_packet_from_bytes(info.ptr, static_cast<size_t>(info.size), ts), true);
   }
 
-  /// 零拷贝接管 numpy 数组。Packet 存活期间将传入数组标记为只读；
-  /// 最后一个 Packet 引用释放时在 GIL 下恢复原 writeable 标志并归还 Python 引用。
+  /// 接管 numpy 数组。对齐时零拷贝,否则先复制到对齐的引擎缓冲。
+  /// 零拷贝 Packet 存活期间将传入数组标记为只读;最后一个 Packet 引用释放时在 GIL 下
+  /// 恢复原 writeable 标志并归还 Python 引用。
   static Packet* from_numpy(const py::array& a, int64_t ts) {
     py::array arr = py::array::ensure(a);
     if (!arr) throw py::value_error("not a valid numpy array");
@@ -363,6 +365,28 @@ class Packet {
     for (py::ssize_t i = 0; i < arr.ndim(); ++i) {
       b.shape[i] = arr.shape(i);
       b.strides[i] = arr.strides(i);
+    }
+
+    // adopt 是零拷贝契约,要求基址和有效步长都满足 dtype 自然对齐。numpy 的
+    // 字节切片/任意 strides 视图很容易破坏这一点;这类视图走 from_buffer 的
+    // 逐字节安全拷贝,避免把未对齐指针交给会做 typed load/store 的 C++ 算子。
+    const size_t alignment = lmflow_dtype_align(b.dtype);
+    if (alignment == 0) throw py::value_error("unsupported buffer dtype alignment");
+    bool aligned = true;
+    if (arr.size() > 0) {
+      aligned = reinterpret_cast<std::uintptr_t>(b.data) % alignment == 0;
+      for (py::ssize_t i = 0; aligned && i < arr.ndim(); ++i) {
+        if (b.shape[i] > 1 && b.strides[i] % static_cast<int64_t>(alignment) != 0) {
+          aligned = false;
+        }
+      }
+    }
+    if (arr.size() > 0 && !aligned) {
+      LMFlowPacket copied = lmflow_packet_from_buffer(&b, ts);
+      if (!copied.payload) {
+        throw std::runtime_error("from_numpy failed: " + std::string(lmflow_last_error()));
+      }
+      return new Packet(copied, true);
     }
 
     auto& owners = numpy_buffer_owners();

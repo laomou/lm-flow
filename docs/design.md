@@ -86,7 +86,7 @@
 | 42 | **类型契约做两级校验:静态可证的建图期拒绝,ANY 边保留运行期检查;算子输出也必须兑现契约** | producer output 与 consumer input 都声明具体类型且不同,无需等首包即可判错,故建图失败;任一侧为 ANY 时真实类型仍由包决定,继续逐包检查。输出契约不能只拿来推导下游:否则直接连 graph output 的错误包无人检查,故 process / close 的 staging 在 dispatch 前统一验证。Rust 自定义跨语言类型用 unsafe trait `InteropType` 把 ABI 承诺集中到实现处;任意 id 的 `new_interop` 降为 unsafe 且禁止伪装成内建类型 |
 | 43 | **自定义类型身份从裸 `type_id` 收紧为 `(稳定名,size,align)` 描述符** | 仅比较 64 位哈希无法发现碰撞,也无法发现两侧用同一稳定名却声明了不同布局。`lmflow_register_type_descriptor` 对完全相同的重复注册幂等,但同 id 异名、同名异 id、同名同 id 异布局都立即失败；三期进一步删除 name-only 注册，并强制 `id == lmflow_type_id(稳定名)`，不再允许名字与数值身份各自声明。C++ `Packet::Make<T>` / `Contract::InputSet<T>` / `OutputSet<T>` 自动注册,Rust `InteropType` 自动注册。已注册固定布局的 Foreign payload 会按 `size` 纳入字节水位;这是对象本体的浅尺寸,不包含 `std::vector` 等对象内部另行分配的堆内存 |
 | 44 | **外部 `LMFlowBuffer` 在解引用前做完整描述符校验，且本版本只接受 CPU 内存** | `device`/`flags`/`reserved` 若静默忽略，会把 GPU 指针或未来布局当 CPU 地址读；`ndim > 8` 会在切片时越界，任意 strides 的乘加也可能溢出。故 `lmflow_packet_from_buffer` 先统一验证维数、dtype、尾部零值、零 stride、数据指针和整个可寻址偏移范围，再进行连续快拷或 N 维逐元素拷贝。负 stride/非连续 CPU 视图继续支持；无法从裸指针证明真实分配大小，调用方仍须保证描述的地址范围确实可读 |
-| 45 | **外部 CPU buffer 可显式零拷贝移交所有权，释放回调绑定 owner 而非 data 指针** | 解码器、相机和张量运行时常已拥有分配，强制 `from_buffer` 再复制会造成隐性带宽成本。`lmflow_packet_adopt_buffer` 按值保存描述符，并在最后一个 Packet 引用释放时调用 `release_fn(user_data)`；单独的 `user_data` 能表达基址、池句柄或带引用计数的 owner，即使 `data` 指向负步长视图中部也可正确释放。失败不转移所有权；回调必须可在任意工作线程执行。可写且独占时 CoW 原地返回外部 strides，READONLY 或共享时复制为引擎连续缓冲 |
+| 45 | **外部 CPU buffer 可显式零拷贝移交所有权，释放回调绑定 owner 而非 data 指针** | 解码器、相机和张量运行时常已拥有分配，强制 `from_buffer` 再复制会造成隐性带宽成本。`lmflow_packet_adopt_buffer` 按值保存描述符，并在最后一个 Packet 引用释放时调用 `release_fn(user_data)`；单独的 `user_data` 能表达基址、池句柄或带引用计数的 owner，即使 `data` 指向负步长视图中部也可正确释放。非空描述符的基址与有效步长必须满足 dtype 自然对齐，失败不转移所有权；回调必须可在任意工作线程执行。可写且独占时 CoW 原地返回外部 strides，READONLY 或共享时复制为对齐的引擎连续缓冲 |
 | 22 | **`type_id` = FNV-1a(修饰名)**,而非 `typeid().hash_code()` | 后者实现定义、不保证跨动态库一致;而本项目 C++ 算子在 core、Python 绑定在另一 `.so`,天然跨产物。事后再改需全量重编,故一开始就用稳定方案 + `LMFLOW_DECLARE_TYPE_NAME` 逃生口。**注意修饰名跨编译器不保证相同**(GCC/Clang 走 Itanium ABI 一致,MSVC 不同),故跨工具链混用算子**必须**用逃生口显式声明稳定名。哈希算法在 C++ 与 Rust 各有一份独立实现,已用同一个字面量在两侧钉死(见 §13.5) |
 | 23 | **时间戳单调性:图输入口强制校验,内部边仅 debug 构建校验** | 外部数据进入的唯一门校验一次即可挡住绝大多数乱序;内部边逐包校验是热路径开销,且算子产出乱序属算子 bug,用 `debug_assertions` 捕获即可 |
 | 24 | **不做 stream header**,用 side packet 覆盖 | header 会引入「流上的第二种数据」及其生命周期问题;side packet 已能表达「整条流不变的属性」。少一个概念优于多一个 |
@@ -201,8 +201,12 @@ typedef struct {
 | 推理张量 | `ndim=4, [N,C,H,W]` |
 | 音频 | `ndim=2, [帧数, 声道]` |
 
-语义与 numpy buffer protocol 一致(strides 以字节计,不要求连续),所以
-numpy 与 `cv::Mat` 都能**零拷贝**包住同一块内存。
+语义与 numpy buffer protocol 一致(strides 以字节计,不要求连续)。引擎分配、`from_buffer`
+拷贝和 CoW 生成的 `BUFFER` 都至少满足 dtype 自然对齐(`lmflow_dtype_align`),因此 C++
+算子可安全把 `data` 强转为对应基本类型指针。零拷贝 `adopt_buffer` 的非空描述符也必须满足:
+基址按 dtype 对齐,且 `shape[i] > 1` 的轴步长是 `lmflow_dtype_align(dtype)` 的倍数;
+不满足时 adopt 失败且不接管所有权。Python `from_numpy` 对不满足条件的视图先复制到对齐缓冲,
+对齐的 numpy / `cv::Mat` 仍可**零拷贝**包住同一块内存。
 
 ### 3.4 引用与写时复制(省拷贝)
 
@@ -285,7 +289,7 @@ bool       lmflow_ctx_has_side_packet(const LMFlowContext*, const char* name);
 | ABI / 诊断 | `lmflow_abi_version` `lmflow_last_error` `lmflow_set_log_callback` |
 | Packet 通用 | `lmflow_packet_drop` `lmflow_packet_clone` |
 | 内建类型 | `lmflow_packet_from_bytes/i64/f64/bool/str` + 对应 `as_*` |
-| 缓冲 | `lmflow_packet_new_buffer` `lmflow_packet_from_buffer` `lmflow_packet_as_buffer` `lmflow_dtype_size` |
+| 缓冲 | `lmflow_packet_new_buffer` `lmflow_packet_from_buffer` `lmflow_packet_adopt_buffer` `lmflow_packet_as_buffer` `lmflow_dtype_size` `lmflow_dtype_align` |
 | 写时复制 | `lmflow_packet_make_mutable_buffer` `lmflow_packet_make_mutable_bytes` |
 | 算子注册 | `lmflow_register_kernel` + `LMFlowKernelVTable`(48 字节) |
 | Contract | `lmflow_contract_num_inputs/outputs` `…_input_id(tag)` `…_set_any` `…_set_type` |
@@ -1266,11 +1270,13 @@ with lmflow.Graph.from_yaml(CONFIG) as graph:        # with 是硬要求,见 8.3
 
 ### 8.5 零拷贝的正确写法
 
-`send(cv2.imread(...))` 通过 external buffer adoption 零拷贝进入图。绑定层持有 ndarray
+对齐的 numpy / `cv::Mat` 通过 external buffer adoption 零拷贝进入图。绑定层持有 ndarray
 引用并把传入数组临时标成只读；最后一个 Packet 引用归零时，释放回调先获取 GIL，再恢复
-原 writeable 标志并 `Py_DECREF`。引擎的队列丢弃/清空路径保证在释放队列锁后才触发该回调,
-因此释放回调可安全重入 `Poller::is_empty` / `input_queue_stats` 等查询。所有可能等待引擎线程的
-Python API 都必须释放 GIL，否则工作线程最终释放 ndarray 时会与宿主互等。
+原 writeable 标志并 `Py_DECREF`。若字节切片或任意 strides 视图导致基址/有效步长不满足 dtype
+自然对齐，绑定层改用 `from_buffer` 复制到对齐缓冲，原数组保持可写且不建立 adoption owner。
+引擎的队列丢弃/清空路径保证在释放队列锁后才触发释放回调，因此回调可安全重入
+`Poller::is_empty` / `input_queue_stats` 等查询。所有可能等待引擎线程的 Python API 都必须释放
+GIL，否则工作线程最终释放 ndarray 时会与宿主互等。
 
 调用方不得通过另一个共享同一 allocation 的 numpy alias 并发修改数据。Python-owned
 buffer 以 READONLY 进入引擎，因此算子请求可写视图时会 CoW，不会改坏原数组。

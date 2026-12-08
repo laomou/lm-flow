@@ -83,7 +83,7 @@ impl Kernel for SlowConsumer {
 
 fn big_packet(i: usize) -> Packet {
     let mut bd = BufferData::new(&[PACKET_BYTES as i64], 0 /* u8 */).unwrap();
-    bd.bytes = vec![(i & 0xFF) as u8; PACKET_BYTES];
+    bd.bytes.fill((i & 0xFF) as u8);
     Packet::from_builtin(Builtin::Buffer(bd)).at(Timestamp(i as i64))
 }
 

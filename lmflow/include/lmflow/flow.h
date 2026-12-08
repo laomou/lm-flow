@@ -255,13 +255,14 @@ typedef struct {
  * LMFLOW_ABI_VERSION,所有既有二进制都要重编。构造时请整体清零(C++: LMFlowBuffer b{};
  * C: memset),不要假设未使用字段的内容。 */
 
-size_t lmflow_dtype_size(int32_t dtype); /* 未知 dtype 返回 0 */
+size_t lmflow_dtype_size(int32_t dtype);   /* 未知 dtype 返回 0 */
+size_t lmflow_dtype_align(int32_t dtype); /* 未知 dtype 返回 0 */
 
 /* 【推荐的零拷贝入口】由**引擎**分配连续缓冲，通过 out 返回可写视图。
  * 在算子回调内，YAML 顶层 buffer_pool_max_bytes > 0 时可复用本 Graph 已释放的
  * 同尺寸存储；无论是否复用，本函数都保证内容清零。宿主线程直接调用时不使用 Graph 池。
- * data 的对齐满足其分配器要求，但 C ABI 不承诺特定的 SIMD(32/64 字节)对齐；
- * 需要 SIMD 对齐加载时请使用非对齐指令或由宿主自行复制/校验对齐。
+ * data 至少满足 dtype 的自然对齐(见 lmflow_dtype_align),因此可安全强转为对应基本类型
+ * 指针读写;C ABI 不承诺额外的 SIMD(32/64 字节)对齐,需要时请使用非对齐指令。
  * 调用方(Python 用 numpy、C++ 用 cv::Mat)直接包住
  * out->data 就地写入 —— 全程不发生跨语言引用计数,这避免了「在引擎工作线程上
  * 析构 PyObject 需抢 GIL」的死锁风险。 */
@@ -279,7 +280,8 @@ LMFlowPacket lmflow_packet_new_buffer_uninit(int32_t ndim, const int64_t* shape,
 /* 从外部缓冲**拷贝**一份(最简单也最安全;src 可在返回后立即失效)。
  * 当前仅接受 LMFLOW_DEVICE_CPU。ndim、dtype、shape、strides、flags、reserved 与可寻址
  * 偏移会在读取 data 前统一校验；未知 flag、非零 reserved、非法/溢出布局均失败并设置
- * lmflow_last_error。READONLY 只描述源视图，拷贝后的引擎缓冲仍由引擎正常管理。 */
+ * lmflow_last_error。源 data/strides 可以不按 dtype 对齐,本函数只做逐字节拷贝；返回的
+ * 引擎缓冲满足 dtype 自然对齐。READONLY 只描述源视图，拷贝后的引擎缓冲仍由引擎正常管理。 */
 LMFlowPacket lmflow_packet_from_buffer(const LMFlowBuffer* src, int64_t ts);
 
 typedef void (*LMFlowBufferReleaseFn)(void* user_data);
@@ -290,9 +292,11 @@ typedef void (*LMFlowBufferReleaseFn)(void* user_data);
  *   - 失败时不调用 release_fn，所有权仍归调用方。
  *
  * release_fn 必须非 NULL，且允许在任意引擎工作线程调用。src 本身可在返回后失效，
- * 但其描述的内存须保持有效直到 release_fn 被调用。描述符校验规则与
- * lmflow_packet_from_buffer 相同。READONLY 表示底层内存不可写：请求可写视图时会复制；
- * 可写且 Packet 独占时，make_mutable_buffer 直接返回原始 data/strides，不复制。 */
+ * 但其描述的内存须保持有效直到 release_fn 被调用。除 lmflow_packet_from_buffer 的
+ * 描述符校验外,非空缓冲的 data 基址必须按 dtype 自然对齐,且 shape[i] > 1 的轴步长
+ * 必须是 lmflow_dtype_align(dtype) 的倍数;不满足时失败且不调用 release_fn。
+ * READONLY 表示底层内存不可写：请求可写视图时会复制；可写且 Packet 独占时，
+ * make_mutable_buffer 直接返回原始 data/strides，不复制。 */
 LMFlowPacket lmflow_packet_adopt_buffer(const LMFlowBuffer* src, int64_t ts,
                                         LMFlowBufferReleaseFn release_fn, void* user_data);
 
@@ -321,8 +325,9 @@ LMFlowPacket lmflow_packet_clone(const LMFlowPacket* pkt);
  *  - 引用数 == 1 → 原地返回可写视图,**零拷贝**;
  *  - 引用数 > 1  → 复制一份,*pkt 改为指向副本,再返回其可写视图。
  * 前置条件:pkt 必须为调用方所拥有(owner 非空或自建包),不能是借用的输入包。
- * 支持引擎分配或 adopt 的 BUFFER，以及其它引擎内建 payload。adopt 的可写 BUFFER
- * 在独占时保持原始 strides 并原地修改；READONLY 或共享时复制成连续引擎缓冲。
+ * 支持引擎分配或 adopt 的 BUFFER，以及其它引擎内建 payload。返回视图始终满足 dtype
+ * 自然对齐。adopt 的可写 BUFFER 在独占时保持原始 strides 并原地修改；READONLY 或共享时
+ * 复制成连续、对齐的引擎缓冲。
  * 对自定义 C++ payload 引擎只有 drop_fn、无从复制,返回 LMFLOW_ERR_INVALID_ARG。 */
 LMFlowStatus lmflow_packet_make_mutable_buffer(LMFlowPacket* pkt, LMFlowBuffer* out);
 LMFlowStatus lmflow_packet_make_mutable_bytes(LMFlowPacket* pkt, void** data, size_t* len);

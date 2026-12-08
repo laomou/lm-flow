@@ -119,6 +119,6 @@ pub use graph::{
 pub use kernel_api::{register_kernel, Kernel, KernelContract, KernelCtx};
 pub use kernel_runner::KernelRunner;
 pub use metadata::{Metadata, MetadataPredicate, MetadataValue};
-pub use packet::{BufferData, Builtin, InteropType, Packet};
+pub use packet::{AlignedBytes, BufferData, Builtin, InteropType, Packet};
 pub use status::{Error, Result};
 pub use timestamp::Timestamp;
