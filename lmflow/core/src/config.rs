@@ -148,6 +148,18 @@ pub struct InputQueuesConfig {
     pub ports: std::collections::BTreeMap<String, InputQueueLimitConfig>,
 }
 
+impl InputQueuesConfig {
+    /// Effective lossless packet capacity for one input port; `None` means unbounded.
+    pub(crate) fn effective_capacity(&self, port: &str) -> Option<usize> {
+        let capacity = self
+            .ports
+            .get(port)
+            .and_then(|limits| limits.packets)
+            .unwrap_or(self.packets);
+        (capacity != 0).then_some(capacity)
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NodeConfig {
@@ -644,6 +656,27 @@ impl GraphConfig {
                     }
                 }
             }
+            if n.input_policy.r#type == "batch" {
+                // A single forward port must supply every aligned tuple. If its lossless
+                // queue is smaller than the batch size, the producer blocks with the next
+                // packet still in staging and can never reach close to flush a partial batch.
+                let mut forward_ports = port_names
+                    .iter()
+                    .filter(|port| !n.back_edges.contains(port));
+                if let (Some(port), None) = (forward_ports.next(), forward_ports.next()) {
+                    if let Some(capacity) = n.input_queues.effective_capacity(port) {
+                        let batch_size = n.input_policy.capacity;
+                        if capacity < batch_size {
+                            return Err(Error::InvalidArg(format!(
+                                "{node_path}.input_queues (node `{who}`): batch size {batch_size} exceeds effective input queue capacity {capacity} \
+                                 for the only forward input port `{port}`; a full batch cannot be accumulated before upstream close, \
+                                 so the graph can stall once upstream produces a full batch -- increase this port's capacity to at least {batch_size}, set it to 0 \
+                                 (unbounded), or reduce the batch size"
+                            )));
+                        }
+                    }
+                }
+            }
         }
         for (executor_index, e) in self.executors.iter().enumerate() {
             // 空 type 视作 ThreadPoolExecutor(历史默认)。字段是否对得上类型
@@ -1041,6 +1074,47 @@ impl GraphPlan {
                     "executor `{}` is defined but not used by any node ({} threads will idle)",
                     executor.name,
                     executor.num_threads.max(1)
+                ),
+            });
+        }
+        for (index, config_node) in self.config.nodes.iter().enumerate() {
+            if config_node.input_policy.r#type != "batch" {
+                continue;
+            }
+            let forward_ports: Vec<String> = config_node
+                .input_ports
+                .iter()
+                .filter_map(|declaration| parse_port_spec(declaration).ok())
+                .map(|spec| spec.name)
+                .filter(|port| !config_node.back_edges.contains(port))
+                .collect();
+            if forward_ports.len() <= 1 {
+                continue;
+            }
+            let batch_size = config_node.input_policy.capacity;
+            let constrained: Vec<String> = forward_ports
+                .iter()
+                .filter_map(|port| {
+                    config_node
+                        .input_queues
+                        .effective_capacity(port)
+                        .map(|capacity| (port, capacity))
+                })
+                .filter(|(_, capacity)| *capacity < batch_size)
+                .map(|(port, capacity)| format!("`{port}`={capacity}"))
+                .collect();
+            if constrained.is_empty() {
+                continue;
+            }
+            diagnostics.push(GraphPlanDiagnostic {
+                code: "batch_queue_capacity_below_batch_size".into(),
+                message: format!(
+                    "node `{}` uses input_policy=batch size {batch_size} with multiple forward inputs, \
+                     but lossless queue capacity is below the batch size for port(s) {}; \
+                     this can stall if every port must contribute to each aligned tuple -- increase those \
+                     capacities to at least {batch_size}, set them to 0 (unbounded), or reduce the batch size",
+                    self.nodes[index].name,
+                    constrained.join(", ")
                 ),
             });
         }

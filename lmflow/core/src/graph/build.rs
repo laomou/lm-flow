@@ -221,14 +221,7 @@ impl GraphInner {
                 input_queue_capacity: ins
                     .names()
                     .iter()
-                    .map(|port| {
-                        n.input_queues
-                            .ports
-                            .get(port)
-                            .and_then(|limits| limits.packets)
-                            .unwrap_or(n.input_queues.packets)
-                    })
-                    .map(|capacity| (capacity != 0).then_some(capacity))
+                    .map(|port| n.input_queues.effective_capacity(port))
                     .collect(),
                 input_queue_reserved: (0..ins.len()).map(|_| AtomicUsize::new(0)).collect(),
                 input_queue_bytes: (0..ins.len()).map(|_| AtomicU64::new(0)).collect(),

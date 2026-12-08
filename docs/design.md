@@ -786,6 +786,17 @@ C 迅速填满 D 的输入队列而阻塞;D 却要等 B 那一路才能消费;B 
 `input_queues.ports.video: {packets: 2}` 按端口名覆盖。未列出的端口继承节点默认值,
 显式 `0` 表示该端口不限。容量只按包数判定。
 
+**`batch` 与硬容量的建图期校验**:只有一个正向输入口时(反馈口不计),一批必须从该口连续取得
+`capacity` 个包。若该口的有效无损容量小于 `capacity`,上游产出到一批后,下一个包会留在
+staging 中等待队列腾空,下游却在等满一批;上游到不了 `source_done`,下游也刷不出余批 ——
+一旦产出达到批量,必然形成 `internal backpressure cannot make progress`。因此
+`check-config` / `GraphConfig::preflight_*` / `Graph::from_yaml` 会直接拒绝这种组合,并指出
+节点、端口、batch size 与有效容量。即使某个源恰好只产出不足一批后关闭能刷余批,也不接受
+这种依赖源产出数量的脆弱配置:把该端口容量调到至少 batch size,或显式设为 `0`(不限)。
+多正向输入口无法静态证明每个对齐元组都需要每个口,故不硬拒;`GraphPlan::diagnostics()` 会为
+任何有效容量小于 batch size 的正向端口产生 `batch_queue_capacity_below_batch_size` 警告,
+提示在对齐确实需要这些口时可能停滞。
+
 `queued_bytes` / `peak_queued_bytes` / `total_queued_bytes` 仍使用 `Packet::byte_size()` 记录
 payload **浅尺寸**,但只作诊断,不参与背压。它不包含 `std::vector` 等自定义对象内部
 另行分配的堆内存,也不试图按共享 `Arc` 的唯一物理内存去重。
@@ -1095,7 +1106,10 @@ input_policy: { type: sync_set, sets: [["left", "right"], ["imu"]] }
 `batch` 把多个时间戳**攒成一批**一次交给算子(与「单包/次」相反):`process()` 里 `input_count(i)`
 给出本次批大小、`input_at(i, k)` 取第 k 个包 —— 单包策略下 `input_count` 恒 0/1,故同一套访问器
 两种交付通用。攒够 `capacity` 即触发,**关流时不足一批也刷出**(不丢数据),批的输出时间戳继承批内
-末包(下游单调)。用于批推理、窗口聚合;内置 `BatchSumKernel` 为样板。
+末包(下游单调)。用于批推理、窗口聚合;内置 `BatchSumKernel` 为样板。单正向输入口的有效无损
+队列容量不得小于 batch size,否则产出达到批量后会在上游 staging 与下游等待整批之间停滞;
+该组合在建图期拒绝。多正向输入口若容量偏小则产生 `batch_queue_capacity_below_batch_size`
+警告(详见 §7.5)。
 
 运行期类型契约检查覆盖批内**每一个 item**:校验统一遍历 `input_count(i)` / `input_at(i, k)`,错误会指出
 具体的 `batch item k`,不能只在 `process()` 内靠 `as_i64()` 等访问器静默跳过不匹配的包。反馈口仍是
