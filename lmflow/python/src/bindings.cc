@@ -1332,7 +1332,9 @@ PYBIND11_MODULE(_lmflow, m) {
       .def("wait_until_idle", &Graph::wait_until_idle, py::arg("timeout") = std::nullopt)
       .def("pump_step", &Graph::pump_step)
       .def("pump_steps", &Graph::pump_steps, py::arg("max_steps"),
-           "Run at most max_steps delegated tasks or close-progress steps.")
+           "Run at most max_steps delegated host callbacks or close-progress steps. "
+           "Process and Close share one serial token; the budget bounds callback count, "
+           "not wall-clock time or thread-pool work.")
       .def("set_wakeup_callback", &Graph::set_wakeup_callback, py::arg("callback"),
            "Install a thread-safe event-loop wakeup callback; pass None to remove it.\n\n"
            "There is only ONE slot per graph: installing again replaces the previous callback, "

@@ -296,6 +296,7 @@ impl GraphInner {
             in_flight: AtomicUsize::new(0),
             delegated_cursor: AtomicUsize::new(0),
             delegated_running: AtomicBool::new(false),
+            closing_cursor: AtomicUsize::new(0),
             activity: (Mutex::new(Activity::default()), Condvar::new()),
             wakeup_callback: Mutex::new(None),
             wakeup_pending: AtomicBool::new(false),

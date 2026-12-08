@@ -654,15 +654,19 @@ class Graph:
             raise Timeout(str(e)) from None
 
     def pump_step(self) -> bool:
-        """Run at most one delegated task on the calling host thread.
+        """Run at most one delegated host callback on the calling host thread.
 
-        Event-loop hosts can call this repeatedly to advance ``DelegatingExecutor``
-        nodes without entering a blocking wait.
+        A callback is one ``Process`` or one ``Close`` attempt; both share the
+        same graph-wide serial token. Event-loop hosts can call this repeatedly
+        to advance ``DelegatingExecutor`` nodes without entering a blocking wait.
         """
         return bool(self._g.pump_step())
 
     def pump_steps(self, max_steps: int) -> int:
-        """Run at most ``max_steps`` delegated tasks or close-progress steps."""
+        """Run at most ``max_steps`` delegated host callbacks or close-progress steps.
+
+        This bounds callback count, not wall-clock time or thread-pool work.
+        """
         if max_steps < 0:
             raise ValueError("max_steps must be non-negative")
         return int(self._g.pump_steps(max_steps))

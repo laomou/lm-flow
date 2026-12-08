@@ -84,8 +84,10 @@ pub struct GraphInner {
     in_flight: AtomicUsize,
     /// 委托任务抽取游标。多个 DelegatingExecutor 之间轮询，避免前面的队列长期饿死后面的。
     delegated_cursor: AtomicUsize,
-    /// 同一时刻只允许一个宿主线程执行委托任务，兑现 DelegatingExecutor 的零并发语义。
+    /// 同一时刻只允许一个宿主线程执行委托 Process/Close，兑现 DelegatingExecutor 的零并发语义。
     delegated_running: AtomicBool,
+    /// 关流扫描游标。每次 pump 最多关闭一个节点,从上次位置继续避免饥饿。
+    closing_cursor: AtomicUsize,
     /// 有任何进展时唤醒阻塞中的宿主线程(取到输出、节点关闭、出错、任务入队)
     activity: (Mutex<Activity>, Condvar),
     /// 事件循环唤醒回调。只负责通知宿主“该进引擎推进了”，不得承载实际工作。
@@ -304,14 +306,17 @@ impl Graph {
         self.inner.is_idle_pub()
     }
 
-    /// 在当前宿主线程上执行至多一个委托任务，或推进一次关流。
+    /// 在当前宿主线程上执行至多一个委托宿主回调，或推进一次关流。
     ///
-    /// 事件循环型宿主可反复调用它主动推进 `DelegatingExecutor`，而不必进入阻塞接口。
+    /// 委托回调包括一个 Process 或一次 Close 尝试，两者共用图级串行令牌。
+    /// 事件循环型宿主可反复调用它主动推进 DelegatingExecutor，而不必进入阻塞接口。
     pub fn pump_step(&self) -> bool {
         self.inner.pump_step_pub()
     }
 
-    /// 在当前宿主线程最多推进 `max_steps` 个委托任务或关流步骤。
+    /// 在当前宿主线程最多推进 `max_steps` 个委托宿主回调或关流步骤。
+    ///
+    /// 该预算不限制墙钟时间，也不能抢占线程池上已经运行的算子。
     pub fn pump_steps(&self, max_steps: usize) -> usize {
         (0..max_steps).take_while(|_| self.pump_step()).count()
     }
