@@ -756,6 +756,17 @@ Rust 闭包若 unwind,引擎记录 `LMFLOW_ERR_KERNEL` 并停止后续通知;该
 `in_flight` 仍由常规调度清理路径释放,`wait_done` 返回错误而不是永久阻塞,终止后允许
 `reset`。确定性回归见 `tests/observer_panic.rs`。
 
+**节点输出边(包括图输出口)的时间戳只在 debug 构建强制单调校验(ADR #23);图输入口则在
+所有构建强制。** 同一次 flush 内的输出数据时间戳必须非递减(例如 route-all 扇出可在同一批重复
+相同时间戳),但不得回退;每次非空 flush 结束后引擎会发布下一个隐式边界,因此跨 flush 的重复/
+回退数据仍会被已发布边界拒绝。数据可以等于已发布边界,但不能落后于它。推进边界时不得早于该边
+最近一次数据时间戳(可以相等,因为边界只排除更早的数据);已被更高边界覆盖的重复/回退边界仍按
+既有语义忽略。没有边界订阅者时,debug 构建同样记录边界历史,release 构建保持无订阅零额外锁的快路径。
+校验失败不会在 worker 中 panic,而是记录 `LMFLOW_ERR_KERNEL`、丢弃违规输出并唤醒等待方;随后
+`flush_staging` 正常释放容量预留、invocation slot/seq 与全局 `in_flight`,因此 `wait_done` 返回错误而不是
+永久阻塞,终止后允许 `reset`。`reset` 清空这两份历史。回归见 `src/graph/scheduler.rs` 的 debug-only
+单元测试及 `tests/output_timestamps.rs` 的端到端用例。
+
 **为什么内部边不能直接阻塞 worker** —— 否则「扇出后再汇合」的合法 DAG 会死锁:
 
 ```

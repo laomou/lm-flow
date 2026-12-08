@@ -131,6 +131,74 @@ impl GraphInner {
         Ok(())
     }
 
+    /// Debug-only check for internal output data. Graph inputs are checked in
+    /// every build; ADR #23 deliberately keeps this hot-path check out of release
+    /// builds. A single flush may contain equal timestamps (for example route-all
+    /// fanout), but never a regression. Bounds use the same history, so data can
+    /// equal a published bound but can never travel behind it; dispatch publishes
+    /// the next implicit bound after each non-empty flush, which also rejects
+    /// duplicate timestamps across flushes.
+    #[cfg(debug_assertions)]
+    pub(super) fn check_output_monotonic(
+        edge: &Edge,
+        packets: &[Packet],
+    ) -> std::result::Result<(), String> {
+        if packets.is_empty() {
+            return Ok(());
+        }
+        // Keep the nested lock order consistent with advance_published_bound:
+        // last_published_bound is always acquired before last_sent.
+        let published = *edge
+            .last_published_bound
+            .lock()
+            .expect("published-bound lock poisoned");
+        let mut last = edge.last_sent.lock().expect("timestamp lock poisoned");
+        let mut previous = *last;
+        for packet in packets {
+            let timestamp = packet.timestamp();
+            if timestamp < published {
+                return Err(format!(
+                    "internal edge `{}` emitted timestamp {} behind published bound {}",
+                    edge.name, timestamp, published
+                ));
+            }
+            if previous != Timestamp::unset() && timestamp < previous {
+                return Err(format!(
+                    "internal edge `{}` timestamps must be monotonic: previous {}, this one {}",
+                    edge.name, previous, timestamp
+                ));
+            }
+            previous = timestamp;
+        }
+        *last = previous;
+        Ok(())
+    }
+
+    /// Advance the published-bound history. Lower or duplicate bounds retain the
+    /// existing ignore behavior. Debug builds additionally reject an advancing
+    /// bound that contradicts data already emitted on the same edge.
+    fn advance_published_bound(edge: &Edge, bound: Timestamp) -> std::result::Result<bool, String> {
+        let mut last = edge
+            .last_published_bound
+            .lock()
+            .expect("published-bound lock poisoned");
+        if bound <= *last {
+            return Ok(false);
+        }
+        #[cfg(debug_assertions)]
+        {
+            let last_sent = *edge.last_sent.lock().expect("timestamp lock poisoned");
+            if bound < last_sent {
+                return Err(format!(
+                    "internal edge `{}` published bound {} precedes last data timestamp {}",
+                    edge.name, bound, last_sent
+                ));
+            }
+        }
+        *last = bound;
+        Ok(true)
+    }
+
     /// Invoke one observer without letting a safe-Rust callback unwind through
     /// scheduler internals. A panic is a fatal graph error, but dispatch must
     /// still return normally so reservations and invocation slots are released.
@@ -983,22 +1051,21 @@ impl GraphInner {
     pub(super) fn publish_bound(&self, edge_id: EdgeId, bound: Timestamp) {
         let edge = &self.edges[edge_id];
         if !edge.has_timestamp_bound_subscriber.load(Ordering::Relaxed) {
+            #[cfg(debug_assertions)]
+            if let Err(message) = Self::advance_published_bound(edge, bound) {
+                self.shared.record_error(Error::Kernel(message));
+                self.notify_activity();
+            }
             return;
         }
-        let should_publish = {
-            let mut last = edge
-                .last_published_bound
-                .lock()
-                .expect("published-bound lock poisoned");
-            if bound <= *last {
-                false
-            } else {
-                *last = bound;
-                true
+        match Self::advance_published_bound(edge, bound) {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(message) => {
+                self.shared.record_error(Error::Kernel(message));
+                self.notify_activity();
+                return;
             }
-        };
-        if !should_publish {
-            return;
         }
 
         let event = Packet::empty().at(bound);
@@ -1136,4 +1203,86 @@ pub(super) enum KernelPhase {
     Open,
     Process,
     Close,
+}
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use super::*;
+
+    fn packet(timestamp: i64) -> Packet {
+        Packet::from_i64(1).at(Timestamp(timestamp))
+    }
+
+    #[test]
+    fn internal_output_timestamps_must_be_monotonic_within_flush() {
+        let edge = Edge::new("out".into());
+        GraphInner::check_output_monotonic(
+            &edge,
+            &[packet(10), packet(10), packet(11), packet(11)],
+        )
+        .unwrap();
+        assert_eq!(*edge.last_sent.lock().unwrap(), Timestamp(11));
+    }
+
+    #[test]
+    fn duplicate_internal_output_timestamps_across_flushes_are_rejected() {
+        let edge = Edge::new("out".into());
+        GraphInner::check_output_monotonic(&edge, &[packet(10)]).unwrap();
+        // dispatch publishes this implicit bound after every non-empty flush.
+        assert!(GraphInner::advance_published_bound(&edge, Timestamp(11)).unwrap());
+        let error = GraphInner::check_output_monotonic(&edge, &[packet(10)]).unwrap_err();
+        assert!(error.contains("behind published bound 11"));
+    }
+
+    #[test]
+    fn regressing_internal_output_timestamps_are_rejected() {
+        let edge = Edge::new("out".into());
+        let error =
+            GraphInner::check_output_monotonic(&edge, &[packet(10), packet(9)]).unwrap_err();
+        assert!(error.contains("timestamps must be monotonic"));
+    }
+
+    #[test]
+    fn output_data_can_equal_the_published_bound() {
+        let edge = Edge::new("out".into());
+        assert!(GraphInner::advance_published_bound(&edge, Timestamp(11)).unwrap());
+        GraphInner::check_output_monotonic(&edge, &[packet(11)]).unwrap();
+        assert!(GraphInner::advance_published_bound(&edge, Timestamp(12)).unwrap());
+    }
+
+    #[test]
+    fn output_data_behind_the_published_bound_is_rejected() {
+        let edge = Edge::new("out".into());
+        assert!(GraphInner::advance_published_bound(&edge, Timestamp(11)).unwrap());
+        let error = GraphInner::check_output_monotonic(&edge, &[packet(10)]).unwrap_err();
+        assert!(error.contains("behind published bound"));
+    }
+
+    #[test]
+    fn advancing_bound_may_equal_last_data_timestamp() {
+        let edge = Edge::new("out".into());
+        GraphInner::check_output_monotonic(&edge, &[packet(10)]).unwrap();
+        assert!(GraphInner::advance_published_bound(&edge, Timestamp(10)).unwrap());
+        assert!(!GraphInner::advance_published_bound(&edge, Timestamp(10)).unwrap());
+        GraphInner::check_output_monotonic(&edge, &[packet(11)]).unwrap();
+    }
+
+    #[test]
+    fn advancing_bound_cannot_precede_last_data() {
+        let edge = Edge::new("out".into());
+        GraphInner::check_output_monotonic(&edge, &[packet(10)]).unwrap();
+        let error = GraphInner::advance_published_bound(&edge, Timestamp(9)).unwrap_err();
+        assert!(error.contains("precedes last data timestamp"));
+    }
+
+    #[test]
+    fn lower_or_duplicate_bounds_remain_ignored() {
+        let edge = Edge::new("out".into());
+        assert!(GraphInner::advance_published_bound(&edge, Timestamp(11)).unwrap());
+        assert!(!GraphInner::advance_published_bound(&edge, Timestamp(11)).unwrap());
+        assert!(!GraphInner::advance_published_bound(&edge, Timestamp(10)).unwrap());
+        GraphInner::check_output_monotonic(&edge, &[packet(11)]).unwrap();
+        assert!(!GraphInner::advance_published_bound(&edge, Timestamp(11)).unwrap());
+        assert!(GraphInner::advance_published_bound(&edge, Timestamp(12)).unwrap());
+    }
 }

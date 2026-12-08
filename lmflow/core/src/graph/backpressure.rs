@@ -617,6 +617,15 @@ impl GraphInner {
         input_ts: Timestamp,
     ) -> bool {
         if !packets.is_empty() {
+            #[cfg(debug_assertions)]
+            if let Err(message) = Self::check_output_monotonic(&self.edges[edge], packets) {
+                self.shared.record_error(Error::Kernel(format!(
+                    "node `{}`: {}",
+                    self.nodes[n].name, message
+                )));
+                self.notify_activity();
+                return false;
+            }
             if self.basic_stats() {
                 self.nodes[n]
                     .stats

@@ -179,7 +179,8 @@ impl Kernel for LifecycleProbe {
         if context.option_bool("emit_close", false) {
             context.emit(
                 0,
-                Packet::from_i64(context.option_i64("close_value", 0)).at(Timestamp(100)),
+                Packet::from_i64(context.option_i64("close_value", 0))
+                    .at(Timestamp(context.option_i64("close_timestamp", 100))),
             )?;
         }
         Ok(())
@@ -203,12 +204,12 @@ nodes:
         kernel: BlockLifecycleProbe
         input_ports: [in]
         output_ports: [tmp]
-        options: {{ index: 0, delta: 1, emit_open: true, emit_close: true, close_value: 10 }}
+        options: {{ index: 0, delta: 1, emit_open: true, emit_close: true, close_value: 10, close_timestamp: 100 }}
       - name: second
         kernel: BlockLifecycleProbe
         input_ports: [tmp]
         output_ports: [out]
-        options: {{ index: 1, delta: 1, emit_close: true, close_value: 20, {second_options} }}
+        options: {{ index: 1, delta: 1, emit_close: true, close_value: 20, close_timestamp: 101, {second_options} }}
 input_ports: [in]
 output_ports: [out]
 "#
