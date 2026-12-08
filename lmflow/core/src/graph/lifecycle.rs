@@ -23,16 +23,29 @@ impl Graph {
     }
 }
 
+/// Result of one close attempt. Blocked still means the host Close callback
+/// ran; its output staging merely has to wait for downstream capacity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CloseAdvance {
+    NotReady,
+    Completed,
+    Blocked,
+}
+
 impl GraphInner {
     /// 一次调用完成后:尽力再填满容量(并行调度多个 in-flight),并尝试关闭。
     pub(super) fn finish(&self, n: NodeId) {
         self.schedule_source_resumption(n);
         self.schedule_node(n);
-        self.maybe_close(n);
+        // A delegated Process callback already owns the graph-wide serial token.
+        // Close must be a separate pump step rather than a nested host callback.
+        if !self.executors[self.nodes[n].executor].is_delegating() {
+            let _ = self.maybe_close(n);
+        }
     }
 
     /// 关流推进:所有输入已关且排空 → close 算子 → 关自己的输出边 → 递归下游。
-    pub(super) fn maybe_close(&self, n: NodeId) -> bool {
+    pub(super) fn maybe_close(&self, n: NodeId) -> CloseAdvance {
         let node = &self.nodes[n];
         let force = self.shared.has_error() || self.shared.is_cancelled();
 
@@ -42,10 +55,10 @@ impl GraphInner {
         {
             let mut s = node.sched.lock().expect("scheduler lock poisoned");
             if s.close_started || s.in_flight != 0 || !s.opened {
-                return false;
+                return CloseAdvance::NotReady;
             }
             if !force && !node.all_inputs_closed_and_drained() {
-                return false;
+                return CloseAdvance::NotReady;
             }
             s.close_started = true;
         }
@@ -75,7 +88,7 @@ impl GraphInner {
                         .lock()
                         .expect("blocked flush lock poisoned")
                         .insert(n);
-                    return false;
+                    return CloseAdvance::Blocked;
                 }
                 Err(error) => {
                     unsafe { node.ctx_slot(0) }.discard_staging();
@@ -90,7 +103,7 @@ impl GraphInner {
             self.close_edge(e);
         }
         self.notify_activity();
-        true
+        CloseAdvance::Completed
     }
 
     /// Release unclaimed input packets on forced shutdown, preserving already
@@ -167,17 +180,42 @@ impl GraphInner {
     }
 
     /// 尝试推进任一节点的关流;返回是否有进展。
+    ///
+    /// 每次最多执行一个宿主 Close 回调。委托节点与 Process 共用同一串行令牌;
+    /// 线程池节点本来就允许并行,因此不需要该令牌。游标保证逐个关闭时不会反复
+    /// 从第一个节点开始扫描。
     pub(super) fn try_advance_closing(&self) -> bool {
-        let mut progressed = false;
-        for n in 0..self.nodes.len() {
-            if self.maybe_close(n) {
-                progressed = true;
+        let len = self.nodes.len();
+        if len == 0 {
+            if self.all_nodes_closed() {
+                self.set_state(State::Terminated);
+            }
+            return false;
+        }
+        let start = self.closing_cursor.load(Ordering::Relaxed) % len;
+        for offset in 0..len {
+            let n = (start + offset) % len;
+            let delegated = self.executors[self.nodes[n].executor].is_delegating();
+            let _running = if delegated {
+                let Some(guard) = self.try_acquire_delegated_running() else {
+                    continue;
+                };
+                Some(guard)
+            } else {
+                None
+            };
+            match self.maybe_close(n) {
+                CloseAdvance::NotReady => continue,
+                CloseAdvance::Completed | CloseAdvance::Blocked => {
+                    self.closing_cursor.store((n + 1) % len, Ordering::Relaxed);
+                    return true;
+                }
             }
         }
-        if !progressed && self.all_nodes_closed() {
+        if self.all_nodes_closed() {
             self.set_state(State::Terminated);
         }
-        progressed
+        false
     }
 
     pub(super) fn all_nodes_closed(&self) -> bool {
@@ -424,6 +462,7 @@ impl GraphInner {
         self.in_flight.store(0, Ordering::SeqCst);
         self.delegated_cursor.store(0, Ordering::Relaxed);
         self.delegated_running.store(false, Ordering::Release);
+        self.closing_cursor.store(0, Ordering::Relaxed);
         self.wakeup_pending.store(false, Ordering::Release);
         self.wakeup_generation.store(0, Ordering::Release);
         {

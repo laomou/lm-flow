@@ -768,11 +768,13 @@ LMFlowStatus lmflow_graph_wait_done_timeout(LMFlowGraph*, int64_t timeout_ms);
 LMFlowStatus lmflow_graph_wait_until_idle(LMFlowGraph*);
 LMFlowStatus lmflow_graph_wait_until_idle_timeout(LMFlowGraph*, int64_t timeout_ms);
 
-/* 在当前宿主线程执行至多一个 DelegatingExecutor 任务,或推进一次关流。
+/* 在当前宿主线程执行至多一个 DelegatingExecutor 宿主回调,或推进一次关流。
+ * 宿主回调是一个 Process 或一次 Close 尝试;两者共用图级串行令牌。
  * 事件循环型宿主可反复调用它主动推进委托节点,而不必进入阻塞接口。
- * 有实际进展返回 true;当前无事可做返回 false。同一张图的委托任务始终串行执行。 */
+ * 有实际进展返回 true;当前无事可做返回 false。同一张图的委托回调始终串行执行。 */
 bool lmflow_graph_pump_step(LMFlowGraph*);
-/* 有预算地推进宿主任务,最多执行 max_steps 步;返回实际推进步数。 */
+/* 有预算地推进宿主回调,最多执行 max_steps 步;返回实际推进步数。
+ * 预算限制回调数,不限制墙钟时间,也不能抢占线程池上已经运行的算子。 */
 size_t lmflow_graph_pump_steps(LMFlowGraph*, size_t max_steps);
 /* 事件循环集成：引擎有新活动需要宿主关注时调用 cb(user)。
  * 回调可能来自任意引擎线程，只能做线程安全的“投递到事件循环”动作，不得直接调用

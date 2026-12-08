@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// RAII token shared by delegated `Process` and `Close` callbacks. The graph-wide
+/// atomic is what makes a DelegatingExecutor genuinely serial even when several
+/// host threads enter blocking APIs or call `pump_step` concurrently.
+pub(super) struct DelegatedRunningGuard<'a>(&'a AtomicBool);
+
+impl Drop for DelegatedRunningGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 impl GraphInner {
     pub(super) fn state(&self) -> State {
         *self.state.lock().expect("state lock poisoned")
@@ -447,7 +458,7 @@ impl GraphInner {
         {
             self.schedule_node(n);
         } else {
-            self.maybe_close(n);
+            let _ = self.maybe_close(n);
         }
         self.notify_activity();
     }
@@ -686,25 +697,24 @@ impl GraphInner {
         }
     }
 
+    /// Try to enter the graph-wide delegated callback section. The same token is
+    /// used for `Process` and `Close`, so either callback excludes the other even
+    /// when host threads race through `pump_step` or a blocking wait.
+    pub(super) fn try_acquire_delegated_running(&self) -> Option<DelegatedRunningGuard<'_>> {
+        self.delegated_running
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .ok()
+            .map(|_| DelegatedRunningGuard(&self.delegated_running))
+    }
+
     /// 跑一个委托给宿主线程的任务。返回是否真的跑了。
     ///
     /// 多个宿主线程可能同时进入阻塞接口；原子闸门保证同一张图一次只由一个线程
     /// 执行委托任务。游标则让多个委托执行器轮询取任务，避免固定从第一个开始导致饥饿。
     pub(super) fn run_one_main_task(&self) -> bool {
-        if self
-            .delegated_running
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .is_err()
-        {
+        let Some(_running) = self.try_acquire_delegated_running() else {
             return false;
-        }
-        struct RunningGuard<'a>(&'a AtomicBool);
-        impl Drop for RunningGuard<'_> {
-            fn drop(&mut self) {
-                self.0.store(false, Ordering::Release);
-            }
-        }
-        let _running = RunningGuard(&self.delegated_running);
+        };
 
         let len = self.executors.len();
         let start = self.delegated_cursor.fetch_add(1, Ordering::Relaxed) % len;
@@ -729,7 +739,8 @@ impl GraphInner {
         }
     }
 
-    /// 执行一步:跑一个主线程任务,或推进关流。返回是否真的做了事。
+    /// 执行一步:跑一个委托宿主回调(Process),或推进一次关流(至多一个 Close 尝试)。
+    /// 返回是否真的做了事。
     pub(super) fn pump_step(&self) -> bool {
         self.run_one_main_task() || self.try_advance_closing()
     }
