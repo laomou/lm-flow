@@ -26,6 +26,7 @@ class ClampKernel : public lmflow::Kernel {
 
     LMFlowBuffer out{};
     lmflow::Packet p = lmflow::Packet::NewBuffer(in.ndim, in.shape, in.dtype, &out);
+    LMFLOW_RET_CHECK_MSG(cc, !p.IsEmpty(), "failed to allocate output buffer");
     const int64_t n = lmflow_bufutil::elem_count(in);
     const size_t es = lmflow_dtype_size(in.dtype);
     const auto* src = static_cast<const uint8_t*>(in.data);

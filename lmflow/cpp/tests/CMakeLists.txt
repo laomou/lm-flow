@@ -40,6 +40,22 @@ target_link_libraries(numeric_boundary_test PRIVATE lmflow::lmflow)
 add_dependencies(numeric_boundary_test flow_engine)
 add_test(NAME numeric_boundary_test COMMAND numeric_boundary_test)
 
+# Deterministic output-allocation failure injection for the buffer kernels.  Compile
+# the kernel sources into this test only, replacing lmflow_packet_new_buffer with a
+# stub; link lmflow::core so the bundled kernel archive is not pulled in twice.
+add_executable(buffer_allocation_failure_test
+  buffer_allocation_failure_test.cc
+  "${LMFLOW_SRC}/cpp/kernels/cast.cc"
+  "${LMFLOW_SRC}/cpp/kernels/affine.cc"
+  "${LMFLOW_SRC}/cpp/kernels/clamp.cc")
+target_include_directories(buffer_allocation_failure_test PRIVATE
+  "${LMFLOW_SRC}/include" "${LMFLOW_SRC}/cpp/kernels")
+target_compile_definitions(buffer_allocation_failure_test PRIVATE
+  lmflow_packet_new_buffer=lmflow_test_new_buffer)
+target_link_libraries(buffer_allocation_failure_test PRIVATE lmflow::core)
+add_dependencies(buffer_allocation_failure_test flow_engine)
+add_test(NAME buffer_allocation_failure_test COMMAND buffer_allocation_failure_test)
+
 # ---- C++ RAII host API tests ----
 add_executable(host_raii_test host_raii_test.cc)
 target_include_directories(host_raii_test PRIVATE "${LMFLOW_SRC}/include")
