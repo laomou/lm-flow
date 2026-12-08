@@ -234,8 +234,8 @@ void         lmflow_graph_free(LMFlowGraph*);
 `init_from_yaml_file` is the one that supports `include:`, because relative paths can only be
 resolved against a real file.
 
-Feeding input — the handle form avoids a name lookup per packet, and the handle lives as long as
-the graph:
+Feeding input — the handle form avoids a name lookup per packet. The handle is caller-owned and
+keeps the engine alive; release it with `lmflow_input_free`, even if the graph was freed first:
 
 ```c
 LMFlowInput*  lmflow_graph_input(LMFlowGraph*, const char* port);

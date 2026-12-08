@@ -639,7 +639,8 @@ LMFlowStatus lmflow_graph_reset(LMFlowGraph*);
 void lmflow_graph_free(LMFlowGraph*); /* 未结束时先 cancel + wait;正常完成状态保留 */
 
 /* ---------- 图输入 ----------
- * 句柄式为热路径推荐用法(免去每包按名字查表);句柄生命周期随 graph,无需释放。
+ * 句柄式为热路径推荐用法(免去每包按名字查表);句柄由调用方拥有,须用
+ * lmflow_input_free 释放。lmflow_graph_free 不会自动归还已创建的输入句柄。
  * ---- 背压策略(重要)----
  * 图输入口可由全局包数水位限流;内部边可由节点 input_queues.packets 限流。
  *   - max_queue_size(默认 100)**只是软水位**,对图输入口与内部边一视同仁:
