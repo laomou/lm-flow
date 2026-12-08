@@ -31,6 +31,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -749,20 +750,23 @@ class Input {
 
 class Poller {
  public:
-  explicit Poller(LMFlowPoller* h) : h_(h) {}
-  ~Poller() { lmflow_poller_free(h_); }
+  explicit Poller(LMFlowPoller* h)
+      : h_(h, [](LMFlowPoller* p) { lmflow_poller_free(p); }) {}
+  ~Poller() { close(); }
   Poller(const Poller&) = delete;
   Poller& operator=(const Poller&) = delete;
 
   /// 取下一个包。`timeout` 为 None 表示不限时。正常结束返回 None,取消或图失败抛错,超时抛 TimeoutError。
   py::object next(std::optional<double> timeout) {
+    auto h = native_handle();
+    if (!h) return py::none();
     LMFlowPacket out{};
     if (timeout.has_value()) {
       auto ms = static_cast<int64_t>(*timeout * 1000.0);
       LMFlowStatus st;
       {
         py::gil_scoped_release unlock;
-        st = lmflow_poller_next_timeout(h_, &out, ms);
+        st = lmflow_poller_next_timeout(h.get(), &out, ms);
       }
       if (st == LMFLOW_ERR_CLOSED) return py::none();
       check(st, "poller.next");
@@ -770,7 +774,7 @@ class Poller {
       LMFlowStatus st;
       {
         py::gil_scoped_release unlock;
-        st = lmflow_poller_next_status(h_, &out);
+        st = lmflow_poller_next_status(h.get(), &out);
       }
       if (st == LMFLOW_ERR_CLOSED) return py::none();
       check(st, "poller.next");
@@ -779,19 +783,40 @@ class Poller {
   }
 
   py::object try_next() {
+    auto h = native_handle();
+    if (!h) return py::none();
     LMFlowPacket out{};
     LMFlowStatus st;
     {
       py::gil_scoped_release unlock;
-      st = lmflow_poller_try_next_status(h_, &out);
+      st = lmflow_poller_try_next_status(h.get(), &out);
     }
     if (st == LMFLOW_ERR_WOULD_BLOCK || st == LMFLOW_ERR_CLOSED) return py::none();
     check(st, "poller.try_next");
     return py::cast(new Packet(out, true), py::return_value_policy::take_ownership);
   }
 
+  /// 确定性释放本订阅。重复调用安全；调用后 next/try_next 立即返回 None。
+  /// 已进入 native next 的调用持有共享句柄，直到该调用返回后才真正 free，避免 UAF。
+  void close() {
+    std::shared_ptr<LMFlowPoller> h;
+    {
+      std::lock_guard<std::mutex> lock(h_mu_);
+      h.swap(h_);
+    }
+    if (!h) return;
+    py::gil_scoped_release unlock;
+    h.reset();
+  }
+
  private:
-  LMFlowPoller* h_;
+  std::shared_ptr<LMFlowPoller> native_handle() {
+    std::lock_guard<std::mutex> lock(h_mu_);
+    return h_;
+  }
+
+  std::mutex h_mu_;
+  std::shared_ptr<LMFlowPoller> h_;
 };
 
 class KernelRunner {
@@ -1293,7 +1318,11 @@ PYBIND11_MODULE(_lmflow, m) {
            "Releases the GIL while waiting.")
       .def("try_next", &Poller::try_next,
            "Non-blocking get; returns None if empty or normally closed, raises on cancellation "
-            "or graph failure.");
+            "or graph failure.")
+      .def("close", &Poller::close,
+           "Idempotently release this local subscription. Later next/try_next calls return None. "
+           "An in-flight native next keeps its handle alive until it returns; use next(timeout=...) "
+           "when bounded waiting is required.");
 
   py::class_<KernelRunner>(m, "KernelRunner",
                            "Single-kernel test harness; does not create a Graph.")
