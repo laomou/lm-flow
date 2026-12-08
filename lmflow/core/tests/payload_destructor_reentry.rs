@@ -27,6 +27,7 @@ fn init() {
             "lmflow.test.QueueDestructorDropOldest",
             "lmflow.test.QueueDestructorLatest",
             "lmflow.test.QueueDestructorClear",
+            "lmflow.test.QueueDestructorResetDump",
         ] {
             register_type_descriptor(fnv1a_type_id(name), name, 1, 1).unwrap();
         }
@@ -335,6 +336,62 @@ fn poller_clear_drops_payload_after_queue_unlock() {
     assert!(
         CLEAR_REENTERED.load(Ordering::SeqCst),
         "clear payload destructor did not reenter Poller::is_empty"
+    );
+    assert!(poller.is_empty());
+    assert_eq!(graph.state(), lmflow::State::Initialized);
+}
+
+static RESET_DUMP_GRAPH: OnceLock<Arc<Graph>> = OnceLock::new();
+static RESET_DUMP_REENTERED: AtomicBool = AtomicBool::new(false);
+
+unsafe extern "C" fn reset_dump_drop(ptr: *mut c_void) {
+    let dump = RESET_DUMP_GRAPH
+        .get()
+        .expect("reset dump graph was not installed")
+        .dump();
+    if dump.contains("graph state=") {
+        RESET_DUMP_REENTERED.store(true, Ordering::SeqCst);
+    }
+    unsafe { drop_foreign(ptr) };
+}
+
+fn reset_dump_packet() -> Packet {
+    unsafe {
+        Packet::from_foreign(
+            Box::into_raw(Box::new(0u8)) as *mut c_void,
+            fnv1a_type_id("lmflow.test.QueueDestructorResetDump"),
+            Some(reset_dump_drop),
+        )
+    }
+}
+
+#[test]
+fn reset_drops_poller_payloads_after_releasing_poller_list_lock() {
+    init();
+    let graph = Arc::new(graph());
+    let poller = Arc::new(graph.add_poller("out").unwrap());
+    RESET_DUMP_GRAPH.set(Arc::clone(&graph)).unwrap();
+    RESET_DUMP_REENTERED.store(false, Ordering::SeqCst);
+    graph.start().unwrap();
+
+    graph
+        .input("in")
+        .unwrap()
+        .send(reset_dump_packet().at(Timestamp(0)))
+        .unwrap();
+    graph.wait_until_idle_timeout(TIMEOUT).unwrap();
+    assert!(!poller.is_empty());
+    finish(&graph);
+    assert_eq!(graph.state(), lmflow::State::Terminated);
+
+    let reset_graph = Arc::clone(&graph);
+    run_with_timeout("poller reset with dump reentry", move || {
+        reset_graph.reset().unwrap();
+    });
+
+    assert!(
+        RESET_DUMP_REENTERED.load(Ordering::SeqCst),
+        "reset payload destructor did not reenter Graph::dump"
     );
     assert!(poller.is_empty());
     assert_eq!(graph.state(), lmflow::State::Initialized);
