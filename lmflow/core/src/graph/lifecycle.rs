@@ -444,7 +444,11 @@ impl GraphInner {
                 .expect("published-bound lock poisoned") = Timestamp::unstarted();
             // poller / observer 是宿主持有、engine 存 Arc —— **保留**列表,只复位内容,
             // 让宿主复用同一个 Poller 句柄再取下一轮输出。
-            for pl in e.pollers.lock().expect("poller list lock poisoned").iter() {
+            // Clearing a poller drops foreign payloads, whose destructors may
+            // reenter graph introspection and lock this list again. Clone the
+            // Arcs under the lock, then release it before running any destructor.
+            let pollers = e.pollers.lock().expect("poller list lock poisoned").clone();
+            for pl in pollers {
                 pl.clear(self);
                 pl.closed.store(false, Ordering::SeqCst);
                 pl.dropped.store(0, Ordering::Relaxed);
