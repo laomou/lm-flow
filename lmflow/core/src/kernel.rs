@@ -168,8 +168,9 @@ pub(crate) struct RouteStatsSnapshot {
     pub evaluation_errors: u64,
 }
 
-// 安全性:self_ptr 指向算子实例,由「节点独占令牌」保证任一时刻只被单线程访问
-// (docs/design.md §7.0 R3)。
+// 安全性:每个 Context 槽由 R3 独占令牌保护;max_in_flight > 1 时不同槽可并发访问
+// 共享 self_ptr,因此外部 kernel 必须保证其回调对共享实例是线程安全的。安全 Rust adapter
+// 使用 &mut self,建图时会拒绝 max_in_flight > 1,故其回调始终串行(docs/design.md §7.0 R3)。
 unsafe impl Send for KernelInstance {}
 unsafe impl Sync for KernelInstance {}
 
@@ -291,6 +292,15 @@ impl KernelInstance {
 
     pub fn language(&self) -> KernelLanguage {
         self.language
+    }
+
+    /// Whether callbacks on the shared kernel instance must not overlap.
+    ///
+    /// The safe Rust adapter invokes user code through `&mut self`; unlike internal route/block
+    /// runtimes it has no synchronisation of its own. Graph construction uses this to reject
+    /// parallel invocation before any callback can run.
+    pub(crate) fn requires_serial_callbacks(&self) -> bool {
+        self.internal.is_none() && self.language == KernelLanguage::Rust
     }
 
     /// 调 C 侧 `get_contract` 填充契约。

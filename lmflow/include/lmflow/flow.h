@@ -617,6 +617,8 @@ LMFlowGraph* lmflow_graph_new(void); /* 失败返回 NULL(见 lmflow_last_error)
  *   - 节点的 executor 名未在 executors 中定义;
  *   - 零输入口节点挂到 DelegatingExecutor;
  *   - max_in_flight > 1 但所属执行器不足两个工作线程;
+ *   - 通过安全 Rust adapter 注册的 kernel 配置 max_in_flight > 1(其回调使用 &mut self,
+ *     多个 in-flight 槽会共享同一实例;当前必须保持 max_in_flight: 1);
  *   - 用到本版本尚未实现的字段 → LMFLOW_ERR_UNSUPPORTED。
  * 最后一条尤其重要:**宁可报错也不静默忽略** —— 否则用户以为开了并行,实际没有。 */
 LMFlowStatus lmflow_graph_init_from_yaml(LMFlowGraph*, const char* yaml);

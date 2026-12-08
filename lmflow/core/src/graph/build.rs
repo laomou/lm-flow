@@ -145,6 +145,13 @@ impl GraphInner {
                 &format!("{node_path}.kernel (node `{name}`)"),
                 &contract,
             )?;
+            if n.max_in_flight > 1 && kernel.requires_serial_callbacks() {
+                return Err(Error::InvalidArg(format!(
+                    "{node_path}.kernel (node `{name}`): Rust kernel `{}` uses `&mut self` callbacks and cannot run with max_in_flight > 1 (got {}); set max_in_flight: 1 or use a kernel whose shared-instance callbacks are safe for concurrent invocation",
+                    kernel.kernel_name(),
+                    n.max_in_flight
+                )));
+            }
             contracts.push(contract);
             kernels.push(kernel);
         }

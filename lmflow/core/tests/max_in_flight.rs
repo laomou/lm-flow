@@ -329,3 +329,33 @@ output_ports: ["out"]
         "multi-input under parallelism: must pair by timestamp, one per timestamp, and monotonic"
     );
 }
+
+/// The safe Rust adapter calls user code through `&mut self`. Multiple in-flight slots share
+/// that instance, so parallel invocation would create aliased mutable references even when the
+/// kernel's fields happen to be Sync. Reject the configuration before the graph can start.
+#[test]
+fn rust_kernel_rejects_parallel_in_flight() {
+    init();
+
+    let err = Graph::from_yaml(
+        r#"
+executors:
+  - { name: "cpu", type: "ThreadPoolExecutor", num_threads: 4 }
+nodes:
+  - name: "relay"
+    kernel: "PassThrough"
+    executor: "cpu"
+    input_ports: ["in"]
+    output_ports: ["out"]
+    max_in_flight: 2
+input_ports: ["in"]
+output_ports: ["out"]
+"#,
+    )
+    .unwrap_err()
+    .to_string();
+
+    assert!(err.contains("Rust kernel"), "{err}");
+    assert!(err.contains("max_in_flight > 1"), "{err}");
+    assert!(err.contains("max_in_flight: 1"), "{err}");
+}

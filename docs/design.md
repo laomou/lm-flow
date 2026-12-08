@@ -142,7 +142,8 @@ impl Drop for ForeignPayload {
     fn drop(&mut self) { /* 调一次 drop_fn */ }
 }
 // 断言:同一 payload 任一时刻只被单线程访问;drop 可能发生在别的线程。
-// 前提由「节点独占令牌」保证(§7.0 规则 R3)。这是本设计唯一的 Send/Sync unsafe 断言。
+// 前提由「Context 槽独占令牌」保证(§7.0 规则 R3);并行槽访问共享 kernel 时,
+// 外部 kernel 还必须保证其自身回调线程安全。这是本设计唯一的 Send/Sync unsafe 断言。
 unsafe impl Send for ForeignPayload {}
 unsafe impl Sync for ForeignPayload {}
 
@@ -502,8 +503,11 @@ pub struct Graph {
 6. **零输入口节点** —— B 阶段的就绪规则对空集恒为真,会被无限调度成自旋(§7.4);
 7. `max_in_flight > 1` 却落在**只有一个线程**的执行器上(单线程池、或 0 线程的委托执行器,
    并行度恒为 1)→ 报错,不静默降级。默认池按核数开,故默认节点配它通常合法。
+8. 通过安全 Rust adapter 注册的 kernel 配置 `max_in_flight > 1` → 建图期报错。
+   该 adapter 使用 `&mut self` 回调,多个槽会共享同一实例并产生别名可变引用;当前没有
+   安全的并行 Rust kernel API,故必须保持 `max_in_flight: 1`。
 
-> 第 7 条尤其重要:**宁可报错也不静默忽略**,否则用户以为开了并行、实际没有。
+> 第 7、8 条尤其重要:**宁可报错也不静默忽略**,否则用户以为开了并行、实际没有或不安全。
 
 ### 6.3 图的生命周期状态机
 
@@ -592,9 +596,12 @@ cc.Input(0)               //        直接序号,最省事但依赖声明顺序
 > 同一条语言规则曾经反过来咬过一次(见 §附录的 `pump_step` 自锁死),所以别把 `.lock()`
 > 的结果绑成活得更久的局部变量,那会把只读路径变成反向锁序。
 >
-> **R3 —— `running == true` 是节点的独占令牌。**
-> 一旦某线程把节点置为 `running`,它即独占该节点的 `Context` 与「从输入边弹包」的权利,
-> 之后**无需再持 `node.sched` 锁**。这是 §3.1 中 `Send/Sync` 断言的**依据**。
+> **R3 —— `running == true` 是某个 `Context` 槽的独占令牌。**
+> 一旦某线程把槽位置为 `running`,它即独占该槽的 `Context` 与对应输入认领权利,
+> 之后**无需再持 `node.sched` 锁**。`max_in_flight == 1` 时这就是节点级独占;
+> `max_in_flight > 1` 时不同槽可并发,但共享 kernel 实例的回调必须自身保证线程安全。
+> 安全 Rust adapter 通过 `&mut self` 回调,因此建图期拒绝其 `max_in_flight > 1`;
+> C ABI kernel 若启用并行,则必须遵守共享实例回调的线程安全契约。
 
 ### 7.1 M2:同步 push(无线程,先验证 FFI 闭合)
 
@@ -880,7 +887,8 @@ Graphviz 生成 SVG 的完整循环。
 
 | 隐患 | 挡法 |
 |---|---|
-| 同一节点被两线程并发 `process` | R3 独占令牌(`running` 在 node 锁下置位) |
+| 同一 `Context` 槽被两线程并发 `process` | R3 独占令牌(`running` 在 node 锁下置位) |
+| 同一 kernel 实例被并发回调 | 安全 Rust adapter 拒绝 `max_in_flight > 1`;C ABI 并行 kernel 必须保证共享实例线程安全 |
 | 丢唤醒(包躺队列没人跑) | `rescan` 标记 + `finish` 重扫 |
 | 回调期持锁死锁 | R1 零锁调用 + staging 暂存 |
 | 锁序成环 | R2 单向 `node → {edge, blocked_flush_nodes}`;push 后先解锁再唤醒;索引只读处取完快照即释放 |

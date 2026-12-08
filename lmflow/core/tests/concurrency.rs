@@ -775,31 +775,31 @@ output_ports: [out]
     ));
 }
 
-/// 默认池是多线程的,所以默认节点配 `max_in_flight > 1` 现在**合法**(ADR #29 新语义)。
-/// 单核机器上默认池只有 1 个线程,那时该报错 —— 两种结果都对,别把机器规格写进断言。
+/// 默认池即使有多个线程,也不能让安全 Rust adapter 的 `&mut self` 回调并行进入。
+/// 单核机器上会先被执行器线程数校验拦截;多核机器上则必须命中 Rust 串行约束。
 #[test]
-fn max_in_flight_on_default_pool_follows_its_thread_count() {
+fn rust_kernel_rejects_parallel_in_flight_on_default_pool() {
     init();
     let threads = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(1);
-    let built = Graph::from_yaml(
+    let err = Graph::from_yaml(
         r#"
 nodes:
   - { name: "p", kernel: "PassThrough", input_ports: ["in"], output_ports: ["out"], max_in_flight: 4 }
 input_ports: ["in"]
 output_ports: ["out"]
 "#,
-    );
+    )
+    .expect_err("Rust kernel callbacks must never be invoked concurrently")
+    .to_string();
+
     if threads > 1 {
-        assert!(
-            built.is_ok(),
-            "默认池有 {threads} 个线程,max_in_flight>1 应当合法:{:?}",
-            built.err()
-        );
+        assert!(err.contains("Rust kernel"), "{err}");
+        assert!(err.contains("max_in_flight > 1"), "{err}");
+        assert!(err.contains("max_in_flight: 1"), "{err}");
     } else {
-        let err = built.expect_err("单线程默认池下并行度恒为 1,必须报错");
-        assert!(err.to_string().contains("more than one thread"), "{err}");
+        assert!(err.contains("more than one thread"), "{err}");
     }
 }
 

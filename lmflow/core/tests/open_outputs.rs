@@ -42,6 +42,62 @@ fn register() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| register_kernel::<InitialOutput>("InitialOutput").unwrap());
 }
+
+mod parallel_initial_output {
+    use super::*;
+    use lmflow::ffi::{
+        lmflow_ctx_emit, lmflow_ctx_forward, lmflow_packet_from_i64, lmflow_register_kernel,
+        LMFlowContext, LMFlowKernelVTable,
+    };
+    use std::ffi::{c_void, CString};
+
+    static EARLY_TIMESTAMP: i64 = -2;
+    static LATE_TIMESTAMP: i64 = -1;
+
+    unsafe extern "C" fn create(factory: *mut c_void) -> *mut c_void {
+        factory
+    }
+
+    unsafe extern "C" fn open(factory: *mut c_void, ctx: *mut LMFlowContext) -> i32 {
+        let timestamp = unsafe { *(factory as *const i64) };
+        let packet = lmflow_packet_from_i64(42, timestamp);
+        unsafe { lmflow_ctx_emit(ctx, 0, packet) };
+        0
+    }
+
+    unsafe extern "C" fn process(_self: *mut c_void, ctx: *mut LMFlowContext) -> i32 {
+        unsafe { lmflow_ctx_forward(ctx, 0, 0) };
+        0
+    }
+
+    pub fn register() {
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| {
+            let vt = LMFlowKernelVTable {
+                create: Some(create),
+                get_contract: None,
+                open: Some(open),
+                process: Some(process),
+                close: None,
+                destroy: None,
+            };
+            for (name, factory) in [
+                (
+                    "CInitialOutputEarly",
+                    &EARLY_TIMESTAMP as *const i64 as *mut c_void,
+                ),
+                (
+                    "CInitialOutputLate",
+                    &LATE_TIMESTAMP as *const i64 as *mut c_void,
+                ),
+            ] {
+                let name = CString::new(name).unwrap();
+                let rc = unsafe { lmflow_register_kernel(name.as_ptr(), &vt, factory) };
+                assert_eq!(rc, 0, "failed to register parallel initial-output kernel");
+            }
+        });
+    }
+}
 fn graph(executor: &str, options: &str) -> Graph {
     register();
     Graph::from_yaml(&format!("executors: [{{name: host, type: {executor}}}]
@@ -82,14 +138,15 @@ fn initialization_reaches_poller_and_observer_before_process_and_is_not_replayed
 #[test]
 fn downstream_open_output_precedes_forwarded_initialization_with_parallel_slots() {
     register();
+    parallel_initial_output::register();
     for executor in [
         "ThreadPoolExecutor, num_threads: 2",
         "ThreadPoolExecutor, num_threads: 4",
     ] {
         let g = Graph::from_yaml(&format!("executors: [{{name: host, type: {executor}}}]
 nodes:
-  - {{kernel: InitialOutput, executor: host, input_ports: [in], output_ports: [mid], max_in_flight: 2}}
-  - {{kernel: InitialOutput, executor: host, input_ports: [mid], output_ports: [out], max_in_flight: 2, options: {{timestamp: -2}}, input_queues: {{packets: 1}}}}
+  - {{kernel: CInitialOutputLate, executor: host, input_ports: [in], output_ports: [mid], max_in_flight: 2}}
+  - {{kernel: CInitialOutputEarly, executor: host, input_ports: [mid], output_ports: [out], max_in_flight: 2, input_queues: {{packets: 1}}}}
 input_ports: [in]
 output_ports: [out]")).unwrap();
         let out = g.add_poller("out").unwrap();
