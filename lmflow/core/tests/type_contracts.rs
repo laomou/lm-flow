@@ -32,6 +32,23 @@ impl Kernel for F64Sink {
 }
 
 #[derive(Default)]
+struct I64BatchSum;
+impl Kernel for I64BatchSum {
+    fn get_contract(c: &mut KernelContract) {
+        c.input_type(0, type_id::I64);
+        c.output_type(0, type_id::I64);
+    }
+
+    fn process(&mut self, cc: &mut KernelCtx) -> lmflow::Result<()> {
+        let mut sum = 0i64;
+        for item in 0..cc.input_count(0) {
+            sum += cc.input_at(0, item).and_then(Packet::as_i64).unwrap_or(0);
+        }
+        cc.emit(0, Packet::from_i64(sum))
+    }
+}
+
+#[derive(Default)]
 struct AnyIdentity;
 impl Kernel for AnyIdentity {
     fn get_contract(c: &mut KernelContract) {
@@ -109,6 +126,7 @@ impl Kernel for ContractDuplicateSidePacket {
 fn register_test_kernels() {
     let _ = register_kernel::<I64Identity>("TypeTestI64Identity");
     let _ = register_kernel::<F64Sink>("TypeTestF64Sink");
+    let _ = register_kernel::<I64BatchSum>("TypeTestI64BatchSum");
     let _ = register_kernel::<AnyIdentity>("TypeTestAnyIdentity");
     let _ = register_kernel::<LiesAboutOutput>("TypeTestLiesAboutOutput");
     let _ = register_kernel::<ContractIndexOutOfRange>("TypeTestContractIndexOutOfRange");
@@ -285,6 +303,64 @@ input_ports: [in]
         msg.contains("input port `mid`") && msg.contains("I64") && msg.contains("F64"),
         "实际包仍应在 typed consumer 入口失败: {msg}"
     );
+}
+
+#[test]
+fn batch_input_contract_checks_every_item_and_reports_index() {
+    register_test_kernels();
+    let graph = Graph::from_yaml(
+        r#"
+nodes:
+  - name: batch
+    kernel: TypeTestI64BatchSum
+    input_ports: [in]
+    output_ports: [out]
+    input_policy: { type: batch, capacity: 2 }
+input_ports: [in]
+output_ports: [out]
+"#,
+    )
+    .unwrap();
+    graph.start().unwrap();
+    let input = graph.input("in").unwrap();
+    input.send(Packet::from_i64(3).at(Timestamp(0))).unwrap();
+    input.send(Packet::from_f64(4.5).at(Timestamp(1))).unwrap();
+    graph.close_all_inputs();
+
+    let message = graph.wait_done().unwrap_err().to_string();
+    assert!(
+        message.contains("input port `in`")
+            && message.contains("I64")
+            && message.contains("F64")
+            && message.contains("batch item 1"),
+        "batch 内每个 item 都应校验,并指出失败下标: {message}"
+    );
+}
+
+#[test]
+fn matching_batch_input_contract_runs() {
+    register_test_kernels();
+    let graph = Graph::from_yaml(
+        r#"
+nodes:
+  - name: batch
+    kernel: TypeTestI64BatchSum
+    input_ports: [in]
+    output_ports: [out]
+    input_policy: { type: batch, capacity: 2 }
+input_ports: [in]
+output_ports: [out]
+"#,
+    )
+    .unwrap();
+    let poller = graph.add_poller("out").unwrap();
+    graph.start().unwrap();
+    let input = graph.input("in").unwrap();
+    input.send(Packet::from_i64(3).at(Timestamp(0))).unwrap();
+    input.send(Packet::from_i64(4).at(Timestamp(1))).unwrap();
+    graph.close_all_inputs();
+    graph.wait_done().unwrap();
+    assert_eq!(poller.next().and_then(|p| p.as_i64()), Some(7));
 }
 
 #[test]
