@@ -771,6 +771,11 @@ pub extern "C" fn lmflow_dtype_size(dt: i32) -> usize {
 }
 
 #[no_mangle]
+pub extern "C" fn lmflow_dtype_align(dt: i32) -> usize {
+    packet::dtype_alignment(dt)
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn lmflow_packet_new_buffer(
     ndim: i32,
     shape: *const i64,
@@ -794,7 +799,7 @@ pub unsafe extern "C" fn lmflow_packet_new_buffer(
                 return LMFlowPacket::default();
             }
         };
-        let layout = match Layout::from_size_align(total.max(1), 1) {
+        let layout = match Layout::from_size_align(total.max(1), packet::dtype_alignment(dtype)) {
             Ok(layout) => layout,
             Err(_) => {
                 last_error::set("lmflow_packet_new_buffer: invalid allocation layout");
@@ -862,7 +867,7 @@ pub unsafe extern "C" fn lmflow_packet_new_buffer_uninit(
                 return LMFlowPacket::default();
             }
         };
-        let layout = match Layout::from_size_align(total.max(1), 1) {
+        let layout = match Layout::from_size_align(total.max(1), packet::dtype_alignment(dtype)) {
             Ok(layout) => layout,
             Err(_) => {
                 last_error::set("lmflow_packet_new_buffer_uninit: invalid allocation layout");
@@ -1048,6 +1053,25 @@ pub unsafe extern "C" fn lmflow_packet_adopt_buffer(
                 return LMFlowPacket::default();
             }
         };
+        if validated.element_count > 0 {
+            let alignment = packet::dtype_alignment(source.dtype);
+            if !(source.data as usize).is_multiple_of(alignment) {
+                last_error::set(&format!(
+                    "lmflow_packet_adopt_buffer: data pointer is not aligned for dtype {} (required {alignment} bytes)",
+                    source.dtype
+                ));
+                return LMFlowPacket::default();
+            }
+            for (axis, (&dim, &stride)) in validated.dims.iter().zip(validated.strides).enumerate()
+            {
+                if dim > 1 && !stride.unsigned_abs().is_multiple_of(alignment as u64) {
+                    last_error::set(&format!(
+                        "lmflow_packet_adopt_buffer: stride[{axis}] {stride} is not a multiple of dtype alignment {alignment}"
+                    ));
+                    return LMFlowPacket::default();
+                }
+            }
+        }
         let packet = Packet::from_external_buffer(ExternalBuffer {
             data: source.data,
             shape: source.shape,

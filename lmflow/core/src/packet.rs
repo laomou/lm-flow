@@ -10,10 +10,12 @@
 //! 独占且可写时原地返回，READONLY 或共享时按描述符复制成引擎缓冲。
 //! 普通 `Foreign` 只有 `drop_fn`、无从复制;`Native` 是类型擦除的 `Box<dyn Any>`,同理。
 
+use std::alloc::{alloc, dealloc, Layout};
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::{c_void, CString};
+use std::ops::{Deref, DerefMut};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
@@ -112,6 +114,20 @@ pub fn dtype_size(dt: i32) -> usize {
         dtype::U16 | dtype::I16 | dtype::F16 => 2,
         dtype::I32 | dtype::F32 => 4,
         dtype::I64 | dtype::F64 => 8,
+        _ => 0,
+    }
+}
+
+/// `dtype` 的自然对齐要求;未知 dtype 返回 0。
+///
+/// 引擎分配的 `BUFFER` 与 CoW 副本至少满足该对齐,因此 C/C++ 算子可以安全地
+/// 把 `data` 强转为对应基本类型指针。`adopt_buffer` 也按此规则校验外部内存。
+pub fn dtype_alignment(dt: i32) -> usize {
+    match dt {
+        dtype::U8 | dtype::I8 => 1,
+        dtype::U16 | dtype::I16 | dtype::F16 => std::mem::align_of::<u16>(),
+        dtype::I32 | dtype::F32 => std::mem::align_of::<f32>(),
+        dtype::I64 | dtype::F64 => std::mem::align_of::<f64>(),
         _ => 0,
     }
 }
@@ -261,10 +277,102 @@ pub fn type_name(id: u64) -> String {
     }
 }
 
-/// N 维带步长缓冲。引擎分配的缓冲总是连续、行优先。
+/// 引擎 `BUFFER` 使用的字节存储。
+///
+/// 固定至少 8 字节对齐,覆盖当前所有内建 dtype 的自然对齐要求。不能使用
+/// `Vec<u8>`:它只承诺 1 字节对齐,会让 C++ 算子对 `f64` 等类型解引用时产生 UB。
+#[derive(Debug)]
+pub struct AlignedBytes {
+    ptr: *mut u8,
+    len: usize,
+}
+
+impl AlignedBytes {
+    const ALIGNMENT: usize = 8;
+
+    /// 分配 `len` 字节并将其清零;长度为零时仍返回非空、对齐的指针。
+    pub fn new(len: usize) -> Option<Self> {
+        let layout = Layout::from_size_align(len.max(1), Self::ALIGNMENT).ok()?;
+        let ptr = unsafe { alloc(layout) };
+        if ptr.is_null() {
+            return None;
+        }
+        unsafe { ptr.write_bytes(0, len) };
+        Some(Self { ptr, len })
+    }
+
+    pub fn as_ptr(&self) -> *const u8 {
+        self.ptr
+    }
+
+    pub fn as_mut_ptr(&mut self) -> *mut u8 {
+        self.ptr
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
+impl Deref for AlignedBytes {
+    type Target = [u8];
+
+    fn deref(&self) -> &Self::Target {
+        // SAFETY: `ptr` 来自 `layout` 大小的分配,`len` 不超过分配大小;
+        // `&self` 保证没有并发可变引用,且存储只在 `Drop` 时释放。
+        unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
+    }
+}
+
+impl DerefMut for AlignedBytes {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        // SAFETY: 同上,`&mut self` 排除了其它别名访问。
+        unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
+    }
+}
+
+impl AsRef<[u8]> for AlignedBytes {
+    fn as_ref(&self) -> &[u8] {
+        self
+    }
+}
+
+impl AsMut<[u8]> for AlignedBytes {
+    fn as_mut(&mut self) -> &mut [u8] {
+        self
+    }
+}
+
+impl Clone for AlignedBytes {
+    fn clone(&self) -> Self {
+        let mut cloned = Self::new(self.len).expect("aligned buffer allocation failed");
+        cloned.copy_from_slice(self);
+        cloned
+    }
+}
+
+impl Drop for AlignedBytes {
+    fn drop(&mut self) {
+        // SAFETY: `ptr` 只由 `new` 用同一 `ALIGNMENT` 分配,且尚未释放。
+        let layout = Layout::from_size_align(self.len.max(1), Self::ALIGNMENT)
+            .expect("aligned buffer layout");
+        unsafe { dealloc(self.ptr, layout) };
+    }
+}
+
+// SAFETY: 存储不包含 Rust 引用,可独占转移给另一个线程。
+unsafe impl Send for AlignedBytes {}
+// SAFETY: 共享访问只读;可变访问需要 `&mut self`,由借用规则保证独占。
+unsafe impl Sync for AlignedBytes {}
+
+/// N 维带步长缓冲。引擎分配的缓冲总是连续、行优先且满足 dtype 对齐。
 #[derive(Clone, Debug)]
 pub struct BufferData {
-    pub bytes: Vec<u8>,
+    pub bytes: AlignedBytes,
     pub shape: [i64; MAX_DIMS],
     pub strides: [i64; MAX_DIMS],
     pub ndim: i32,
@@ -317,11 +425,8 @@ impl BufferData {
     /// 按 shape/dtype 分配连续缓冲(行优先),内容置零。
     pub fn new(shape: &[i64], dt: i32) -> Result<Self> {
         let (s, st, total) = Self::checked_layout(shape, dt)?;
-        let mut bytes = Vec::new();
-        bytes
-            .try_reserve_exact(total)
-            .map_err(|_| Error::InvalidArg(format!("cannot allocate {total} buffer bytes")))?;
-        bytes.resize(total, 0);
+        let bytes = AlignedBytes::new(total)
+            .ok_or_else(|| Error::InvalidArg(format!("cannot allocate {total} buffer bytes")))?;
         Ok(Self {
             bytes,
             shape: s,
