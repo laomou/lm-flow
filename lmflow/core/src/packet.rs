@@ -1072,6 +1072,10 @@ impl Packet {
         }
     }
 
+    pub(crate) fn buffer_view(&self) -> Option<BufferView> {
+        self.data.as_deref()?.payload.buffer_view()
+    }
+
     pub fn metadata(&self) -> &Metadata {
         self.data
             .as_deref()

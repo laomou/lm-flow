@@ -35,7 +35,7 @@ lm-flow/
 │   │   ├── build.rs           仓库内 Rust 测试专用的 C++ kernels 构建路径
 │   │   ├── Cargo.toml · Cargo.lock
 │   │   └── src/ · tests/ · benches/
-│   ├── include/lmflow/        核心公共头 —— flow.h · flow.hpp · flow_platform_log.hpp
+│   ├── include/lmflow/        核心公共头 —— flow.h · flow.hpp · mat.hpp · flow_platform_log.hpp
 │   ├── adapters/opencv/       可选 OpenCV adapter —— <lmflow/opencv.hpp> · lmflow::opencv
 │   ├── cpp/                   C++ 侧(非引擎)—— kernels/(20 个内置算子)· abi_assert.cc · tests/
 │   ├── python/                pybind11 绑定(src/)+ lmflow 包 + CMakeLists
@@ -254,7 +254,8 @@ target_link_libraries(my_app PRIVATE lmflow::lmflow)     # core + 可选官方 k
 > Rust 开发者在 `lmflow/core` 里用 `cargo`;Python 用户直接 `pip install lm-lmflow`(预编 wheel)。
 > wheel 由 **scikit-build-core 驱动这同一份根 CMake**(`-DLMFLOW_BUILD_PYTHON=ON`)构建 —— 一份构建定义,而非三份。
 
-C ABI 是唯一稳定接口(`lmflow/flow.h`)；`flow.hpp` 是可选的 C++ 算子糖层，
+C ABI 是唯一稳定接口(`lmflow/flow.h`)；`flow.hpp` 是可选的 C++ 算子糖层，`mat.hpp`
+为 Rust 原生 `Mat` / `LMFlowMat` C ABI 提供轻量 RAII 封装，便于直接读写缓冲区。
 `flow_platform_log.hpp` 一行把引擎日志接到平台日志系统。OpenCV 互转独立放在
 `adapters/opencv`，显式启用后使用 `<lmflow/opencv.hpp>` 与 `lmflow::opencv`。
 

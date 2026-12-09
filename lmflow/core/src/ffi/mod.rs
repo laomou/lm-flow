@@ -126,6 +126,10 @@ pub struct LMFlowContext {
 pub struct LMFlowContract {
     _private: [u8; 0],
 }
+#[repr(C)]
+pub struct LMFlowMat {
+    _private: [u8; 0],
+}
 
 /// The object behind an opaque C input handle; owns the same graph reference as Rust Input.
 pub type InputHandle = Input;
@@ -139,10 +143,12 @@ mod context;
 mod graph;
 mod kernel;
 mod kernel_runner;
+mod mat;
 mod packet;
 
 pub use context::*;
 pub use graph::*;
 pub use kernel::*;
 pub use kernel_runner::*;
+pub use mat::*;
 pub use packet::*;

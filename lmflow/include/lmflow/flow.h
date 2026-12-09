@@ -86,6 +86,7 @@ typedef struct LMFlowPoller LMFlowPoller;
 typedef struct LMFlowKernelRunner LMFlowKernelRunner;
 typedef struct LMFlowContext LMFlowContext;   /* 回调期借用 */
 typedef struct LMFlowContract LMFlowContract; /* get_contract 期借用 */
+typedef struct LMFlowMat LMFlowMat;           /* CPU 2D/HWC BUFFER 矩阵句柄 */
 
 /* ---------- Packet(跨界表示)----------
  * 三种所有权语义,由 owner 字段区分:
@@ -331,6 +332,38 @@ LMFlowPacket lmflow_packet_clone(const LMFlowPacket* pkt);
  * 对自定义 C++ payload 引擎只有 drop_fn、无从复制,返回 LMFLOW_ERR_INVALID_ARG。 */
 LMFlowStatus lmflow_packet_make_mutable_buffer(LMFlowPacket* pkt, LMFlowBuffer* out);
 LMFlowStatus lmflow_packet_make_mutable_bytes(LMFlowPacket* pkt, void** data, size_t* len);
+
+/* ---------- Mat:Rust 原生 CPU 2D/HWC 矩阵 ----------
+ * Mat 是 BUFFER Packet 的类型化宿主接口,不引入新的 Packet type_id。
+ * 内部值没有独立的 Graph Edge、队列、时间戳或 backpressure;转换 Packet 后完全沿用
+ * 现有 BUFFER 的发送、轮询、metadata 与 CoW 语义。第一版仅支持 CPU、2D [H,W] 或
+ * HWC [H,W,C]、非负 strides;不支持 GPU、CHW、负 stride 和表达式求值。 */
+
+/* 分配连续、清零的 Mat。shape 必须指向 ndim 个 int64_t;失败返回 NULL 并设置
+ * lmflow_last_error。ndim 只能为 2 或 3,dtype 使用 LMFLOW_DTYPE_*。 */
+LMFlowMat* lmflow_mat_new(int32_t ndim, const int64_t* shape, int32_t dtype);
+
+/* 接管一个调用方拥有的引擎 BUFFER Packet(owner 非空),保留其 timestamp 与 metadata。
+ * 成功时消耗 *pkt 的所有权并将其清零;失败时所有权仍归调用方。借用包(owner 非空但
+ * 未移交)和自建外部 payload(owner 为空)不可传入;非 BUFFER 或非法 Mat 布局会失败。 */
+LMFlowMat* lmflow_mat_from_packet(LMFlowPacket* pkt);
+
+/* 引用计数 +1,共享同一 payload;后续可写访问按需 CoW。失败返回 NULL。 */
+LMFlowMat* lmflow_mat_clone(const LMFlowMat* mat);
+
+/* 释放 Mat。NULL 安全。 */
+void lmflow_mat_free(LMFlowMat* mat);
+
+/* 取得只读视图。视图在 Mat 存活且未发生可写访问前有效;out 必须非空。 */
+LMFlowStatus lmflow_mat_as_buffer(const LMFlowMat* mat, LMFlowBuffer* out);
+
+/* 取得独占可写视图:独占时零拷贝,共享时先 CoW。成功后可写 out->data;视图在 Mat
+ * 存活且未再次发生可写访问前有效。out 必须非空。 */
+LMFlowStatus lmflow_mat_make_mutable_buffer(LMFlowMat* mat, LMFlowBuffer* out);
+
+/* 消耗 Mat 并移交其底层 BUFFER Packet。成功返回 owner 非空的包,调用方须 drop/emit/send;
+ * mat 为 NULL 时返回空包并设置 lmflow_last_error。 */
+LMFlowPacket lmflow_mat_to_packet(LMFlowMat* mat);
 
 /* ---------- 算子 vtable(C++ 提供,Rust 调用)----------
  * 除 process 外均可为 NULL。回调内不得让异常/panic 穿越边界。 */

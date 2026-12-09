@@ -68,3 +68,10 @@ target_include_directories(packet_transfer_test PRIVATE "${LMFLOW_SRC}/include")
 target_link_libraries(packet_transfer_test PRIVATE lmflow::lmflow)
 add_dependencies(packet_transfer_test flow_engine)
 add_test(NAME packet_transfer_test COMMAND packet_transfer_test)
+
+# Rust-native Mat through the C ABI and C++ RAII wrapper.
+add_executable(mat_test mat_test.cc)
+target_include_directories(mat_test PRIVATE "${LMFLOW_SRC}/include")
+target_link_libraries(mat_test PRIVATE lmflow::lmflow)
+add_dependencies(mat_test flow_engine)
+add_test(NAME mat_test COMMAND mat_test)

@@ -208,6 +208,13 @@ typedef struct {
 不满足时 adopt 失败且不接管所有权。Python `from_numpy` 对不满足条件的视图先复制到对齐缓冲,
 对齐的 numpy / `cv::Mat` 仍可**零拷贝**包住同一块内存。
 
+Rust 原生 `Mat` 是这层描述符的类型化 API,不是新的 **Payload** 类型:它仍以
+`LMFLOW_TYPE_BUFFER` 进入 **Packet**,复用同一份存储、引用计数、时间戳和元数据。首版限定 CPU
+二维 `[H,W]` 与三维 HWC `[H,W,C]`,提供视图、正步长 ROI、克隆与写时复制;不引入 OpenCV、
+FFmpeg、libjpeg 等默认依赖。跨语言侧通过不透明 `LMFlowMat` 句柄和现有 `LMFlowBuffer`
+视图暴露数据,`<lmflow/mat.hpp>` 仅提供 C++ RAII 封装;图像解码器等可选组件可以直接写入
+Rust 分配的 Mat 缓冲区。
+
 ### 3.4 引用与写时复制(省拷贝)
 
 payload 默认**不可变共享**。需要就地改写时用 CoW —— 语义等同 `Arc::make_mut`。
@@ -291,6 +298,7 @@ bool       lmflow_ctx_has_side_packet(const LMFlowContext*, const char* name);
 | 内建类型 | `lmflow_packet_from_bytes/i64/f64/bool/str` + 对应 `as_*` |
 | 缓冲 | `lmflow_packet_new_buffer` `lmflow_packet_from_buffer` `lmflow_packet_adopt_buffer` `lmflow_packet_as_buffer` `lmflow_dtype_size` `lmflow_dtype_align` |
 | 写时复制 | `lmflow_packet_make_mutable_buffer` `lmflow_packet_make_mutable_bytes` |
+| Mat | `lmflow_mat_new` `…_from_packet` `…_clone` `…_free` `…_as_buffer` `…_make_mutable_buffer` `…_to_packet` |
 | 算子注册 | `lmflow_register_kernel` + `LMFlowKernelVTable`(48 字节) |
 | Contract | `lmflow_contract_num_inputs/outputs` `…_input_id(tag)` `…_set_any` `…_set_type` |
 | Context 数据 | `lmflow_ctx_input` `…_input_payload` `…_take_input` `…_emit` `…_forward` `…_set_next_ts_bound` |

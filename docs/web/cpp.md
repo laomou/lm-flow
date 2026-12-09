@@ -8,6 +8,7 @@ else is optional convenience layered on top of it:
 |---|---|---|
 | [`flow.h`](https://github.com/laomou/lm-flow/blob/main/lmflow/include/lmflow/flow.h) | The C ABI — graphs, packets, kernels, contexts. Pure C, includable from C and C++. | **Yes — the only stable interface** |
 | [`flow.hpp`](https://github.com/laomou/lm-flow/blob/main/lmflow/include/lmflow/flow.hpp) | Header-only C++ sugar for writing kernels: `lmflow::Kernel`, `Packet`, `Context`, `Contract`. Zero runtime overhead — it is built entirely on `flow.h`. | No |
+| [`mat.hpp`](https://github.com/laomou/lm-flow/blob/main/lmflow/include/lmflow/mat.hpp) | Header-only RAII for the Rust-native `Mat`: typed views, direct buffer writes, clone/CoW and `Packet` conversion through `LMFlowMat`. | No |
 | [`opencv.hpp`](https://github.com/laomou/lm-flow/blob/main/lmflow/adapters/opencv/include/lmflow/opencv.hpp) | Optional OpenCV adapter: `LMFlowBuffer` ↔ `cv::Mat` interop. | No |
 | [`flow_platform_log.hpp`](https://github.com/laomou/lm-flow/blob/main/lmflow/include/lmflow/flow_platform_log.hpp) | Bridge engine logs to logcat / os_log / HiLog in one call. | No |
 
@@ -21,7 +22,7 @@ iOS arm64, Android arm64:
 
 ```text
 lmflow-v0.3.3-linux-x86_64/
-├── include/lmflow/   flow.h · flow.hpp · flow_platform_log.hpp
+├── include/lmflow/   flow.h · flow.hpp · mat.hpp · flow_platform_log.hpp
 └── lib/              liblmflow_core.a · liblmflow_kernels.a · liblmflow.so
 ```
 
@@ -548,6 +549,46 @@ The callback may run on an engine worker thread. On failure no ownership is tran
 Adopted buffers preserve non-contiguous, negative and zero strides. A writable, exclusively owned
 adopted buffer remains zero-copy through `lmflow_packet_make_mutable_buffer`; a read-only or shared
 buffer is copied into packed engine storage before mutation.
+
+### Typed matrices
+
+`Mat` is the Rust-native typed API over a `BUFFER` payload, not a new packet type. The first version
+supports CPU 2D `[H,W]` and 3D HWC `[H,W,C]` layouts, positive-stride ROIs, clone/CoW and
+`Packet` conversion. Rust owns the storage and lifetime; C and C++ access it through an opaque
+`LMFlowMat` handle plus the existing `LMFlowBuffer` descriptor. The default engine and CLI do not
+depend on OpenCV, FFmpeg or any image codec.
+
+```cpp
+#include <lmflow/mat.hpp>
+
+int64_t shape[] = {2, 3, 3};
+lmflow::Mat image = lmflow::Mat::New(3, shape, LMFLOW_DTYPE_U8);
+{
+  auto view = image.MutableView();
+  auto* bytes = static_cast<uint8_t*>(view.data());
+  // Write directly into the Rust-owned allocation through view.data().
+  bytes[0] = 255;
+}
+lmflow::Packet packet = image.ToPacket(); // type_id == LMFLOW_TYPE_BUFFER
+```
+
+`Mat::View` and `Mat::MutableView` are lightweight, non-owning views valid until the Mat is mutated
+or destroyed. `Mat::FromPacket` consumes an engine-owned `BUFFER` packet and releases it before
+throwing on failure; the underlying C function leaves the raw packet owned by its caller until
+conversion succeeds. The equivalent C functions are:
+
+```c
+LMFlowMat* lmflow_mat_new(int32_t ndim, const int64_t* shape, int32_t dtype);
+LMFlowMat* lmflow_mat_from_packet(LMFlowPacket* pkt); /* consumes only on success */
+LMFlowMat* lmflow_mat_clone(const LMFlowMat* mat);
+void       lmflow_mat_free(LMFlowMat* mat);
+LMFlowStatus lmflow_mat_as_buffer(const LMFlowMat* mat, LMFlowBuffer* out);
+LMFlowStatus lmflow_mat_make_mutable_buffer(LMFlowMat* mat, LMFlowBuffer* out);
+LMFlowPacket lmflow_mat_to_packet(LMFlowMat* mat); /* consumes mat */
+```
+
+A C++ image decoder can fill a `MutableView` directly, avoiding an intermediate `cv::Mat`. The
+optional OpenCV adapter remains available when an application already uses `cv::Mat`.
 
 ### Copy-on-write
 

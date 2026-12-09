@@ -18,7 +18,7 @@ edge queues, topology, YAML parsing — is written in Rust and exposed through a
 ## API reference
 
 <div class="cards">
-  <a href="rust/"><strong>Rust API</strong><span>The engine crate: <code>Graph</code>, <code>Packet</code>, <code>trait Kernel</code>, <code>register_kernel</code>.</span></a>
+  <a href="rust/"><strong>Rust API</strong><span>The engine crate: <code>Graph</code>, <code>Packet</code>, <code>Mat</code>, <code>trait Kernel</code>, <code>register_kernel</code>.</span></a>
   <a href="cpp/"><strong>C / C++ guide</strong><span>The stable C ABI, the <code>flow.hpp</code> kernel sugar layer, and embedding.</span></a>
   <a href="python/"><strong>Python API</strong><span>The <code>lmflow</code> package: graphs, kernels and pollers from Python.</span></a>
 </div>
