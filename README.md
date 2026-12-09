@@ -29,10 +29,13 @@ First-party source lives under `lmflow/`; build files and the vendored submodule
 ```text
 lm-flow/
 ├── lmflow/                    All first-party source
-│   ├── core/                  Engine — the `lmflow` crate, **pure Rust** (package = lib = lmflow → liblmflow.a)
-│   │   ├── build.rs           Repository-only Rust test path for bundled C++ kernels
+│   ├── core/                  Engine — the `lmflow` crate, pure Rust by default (→ liblmflow.a)
 │   │   ├── Cargo.toml · Cargo.lock
 │   │   └── src/ · tests/ · benches/
+│   ├── cli/                   Command-line interface — the `lmflow-cli` crate (bin/lmflow)
+│   │   ├── build.rs            Opt-in native kernel archive linkage
+│   │   ├── Cargo.toml · Cargo.lock
+│   │   └── src/ · tests/
 │   ├── include/lmflow/        Public core headers — flow.h · flow.hpp · mat.hpp · flow_platform_log.hpp
 │   ├── adapters/opencv/       Optional OpenCV adapter — <lmflow/opencv.hpp> · lmflow::opencv
 │   ├── cpp/                   C++ side (not the engine) — kernels/ (20 built-ins) · abi_assert.cc · tests/
@@ -40,6 +43,7 @@ lm-flow/
 │   └── examples/              each example is self-contained: examples/<lang>/<name>/
 │       ├── cpp/               hello_world/, custom_type/  (find_package or build-from-source)
 │       ├── rust/              hello_world/  (a standalone cargo project)
+│       ├── cli/                FileSource → C++ ScaleKernel → FileSink
 │       ├── python/            hello_world/, async_pipeline/, realtime_pipeline/, opencv_pipeline/
 │       └── {android,ios,harmonyos}/hello_world/   mobile integration examples
 ├── third_party/pybind11/      vendored git submodule (only used to build the Python wheel)
@@ -188,17 +192,52 @@ output_ports: ["out"]
 
 See [`docs/design.md`](docs/design.md) for the full design.
 
-### Validate a graph before deployment
+### Command-line interface
 
-The core crate includes a configuration-only checker. It parses YAML, resolves
-`include`, expands subgraphs, and validates ports, topology, queue policies, and
-executor references without loading kernels or starting worker threads:
+The `lmflow` binary validates graphs, runs self-contained graphs, and lists
+registered kernels:
 
 ```bash
-cargo run --manifest-path lmflow/core/Cargo.toml --bin lmflow -- \
-  check-config graph.yaml
-cargo run --manifest-path lmflow/core/Cargo.toml --bin lmflow -- \
-  check-config graph.yaml --json
+cargo run --manifest-path lmflow/cli/Cargo.toml --bin lmflow -- \
+  check-config graph.yaml [--json|--dot]
+cargo run --manifest-path lmflow/cli/Cargo.toml --bin lmflow -- \
+  run graph.yaml [--json]
+cargo run --manifest-path lmflow/cli/Cargo.toml --bin lmflow -- \
+  kernels --json
+cargo run --manifest-path lmflow/cli/Cargo.toml --bin lmflow -- --help
+cargo run --manifest-path lmflow/cli/Cargo.toml --bin lmflow -- --version
+```
+
+The CLI lives in its own `lmflow/cli` crate, so `lmflow/core` stays a pure engine
+library without CLI-only dependencies or C++ link hooks.
+
+`check-config` parses YAML, resolves `include`, expands subgraphs, and validates
+ports, topology, queue policies, and executor references without loading kernels
+or starting worker threads. `run` performs the same graph build, starts all
+executors, waits for completion, and exits nonzero on configuration or runtime
+failures. `kernels --json` emits deterministic, sorted JSON with each kernel's
+implementation language.
+
+`run` includes two CLI-only Rust kernels for minimal file pipelines:
+
+- `FileSource` reads one `i64` per non-blank line and emits packets on output port 0.
+- `FileSink` consumes `i64` packets on input port 0 and writes one value per line.
+
+Their `options.path` values are resolved relative to the task YAML file. JSON is
+written only to stdout; engine and kernel logs always go to stderr. Bad YAML,
+unknown kernels, invalid graphs, and runtime errors produce clear diagnostics and
+a nonzero exit status.
+
+To include the bundled C++ kernels in the CLI, enable `LMFLOW_BUILD_CLI` in the
+root CMake build. A complete Source → transform → Sink example is available at
+[`lmflow/examples/cli`](lmflow/examples/cli):
+
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release \
+  -DLMFLOW_BUILD_CLI=ON -DLMFLOW_BUILD_TESTS=OFF
+cmake --build build --target lmflow_cli
+./lmflow/cli/target/release/lmflow \
+  run lmflow/examples/cli/task.yaml --json
 ```
 
 The JSON output is suitable for CI tooling. An editor schema is available at
@@ -210,9 +249,12 @@ C/C++ and mobile hosts don't use pip — they use the **headers + library** dire
 
 ```text
 lmflow-v0.3.3-linux-x86_64/
+├── bin/lmflow          executable CLI (desktop archives)
 ├── include/lmflow/   flow.h · flow.hpp · flow_platform_log.hpp
 └── lib/       liblmflow_core.a · liblmflow_kernels.a · liblmflow.so
 ```
+
+iOS and Android archives contain the SDK libraries but do not ship the desktop CLI.
 
 ```cmake
 # Recommended: the target preserves all static kernel registrars cross-platform.
@@ -232,7 +274,8 @@ Or build the native SDK locally:
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release \
-  -DLMFLOW_BUILD_SHARED_LIBS=ON -DLMFLOW_BUILD_KERNELS=ON
+  -DLMFLOW_BUILD_SHARED_LIBS=ON -DLMFLOW_BUILD_KERNELS=ON \
+  -DLMFLOW_BUILD_CLI=ON
 cmake --build build
 ```
 
@@ -244,10 +287,11 @@ CMake builds the optional bundled C++ kernels and combines them for native consu
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release \
   -DLMFLOW_BUILD_SHARED_LIBS=ON \
-  -DLMFLOW_BUILD_KERNELS=ON
+  -DLMFLOW_BUILD_KERNELS=ON \
+  -DLMFLOW_BUILD_CLI=ON
 cmake --build build
-ctest --test-dir build                       # flow.hpp test; CV test if OpenCV is present
-cmake --install build --prefix /opt/lmflow   # → headers + lib + lib/cmake/lmflow
+ctest --test-dir build                       # native tests + CLI smoke test
+cmake --install build --prefix /opt/lmflow   # → headers + lib + bin/lmflow + CMake package
 ```
 
 The switches are independent:
@@ -256,6 +300,7 @@ The switches are independent:
 - `LMFLOW_BUILD_SHARED_LIBS=OFF`: expose static CMake targets backed by `liblmflow_core.a` and, when enabled, `liblmflow_kernels.a`.
 - `LMFLOW_BUILD_KERNELS=ON` (default): include the 20 bundled C++ kernels in `lmflow::lmflow`.
 - `LMFLOW_BUILD_KERNELS=OFF`: build a pure Rust engine only, without bundled C++ kernels.
+- `LMFLOW_BUILD_CLI=ON`: build and install `bin/lmflow`; with kernels enabled, the CLI discovers and runs the bundled C++ kernels.
 
 Consumers choose the desired boundary:
 
@@ -266,7 +311,7 @@ target_link_libraries(my_app PRIVATE lmflow::lmflow)     # core + optional bundl
 # target_link_libraries(my_app PRIVATE lmflow::core_static)
 ```
 
-> Rust developers use `cargo` in `lmflow/core`; Python users just `pip install lm-lmflow` (prebuilt wheels). The wheel is built by **scikit-build-core driving this same root CMake** (`-DLMFLOW_BUILD_PYTHON=ON`), so there is one build definition, not three.
+> Rust developers use `cargo` in `lmflow/core` for the engine and `lmflow/cli` for the command-line interface; Python users just `pip install lm-lmflow` (prebuilt wheels). The wheel is built by **scikit-build-core driving this same root CMake** (`-DLMFLOW_BUILD_PYTHON=ON`), so there is one build definition, not three.
 
 Asyncio applications can consume typed output events without polling:
 

@@ -183,3 +183,41 @@ else()
 endif()
 
 add_library(lmflow::lmflow ALIAS lmflow_complete)
+
+if(LMFLOW_BUILD_CLI)
+  # The CLI is a separate crate with its own target directory: linking the bundled
+  # kernel archive changes its Rust link inputs and must not affect the pure core.
+  set(_lmflow_cli_target_dir "${LMFLOW_SRC}/cli/target")
+  if(LMFLOW_RUST_TARGET)
+    set(_lmflow_cli_profile_dir "${_lmflow_cli_target_dir}/${LMFLOW_RUST_TARGET}")
+  else()
+    set(_lmflow_cli_profile_dir "${_lmflow_cli_target_dir}")
+  endif()
+  set(_lmflow_cli_binary
+      "${_lmflow_cli_profile_dir}/$<IF:${_lmflow_optimized},release,debug>/lmflow${CMAKE_EXECUTABLE_SUFFIX}")
+  set(_lmflow_cli_env "CARGO_TARGET_DIR=${_lmflow_cli_target_dir}")
+  set(_lmflow_cli_depends)
+  if(LMFLOW_BUILD_KERNELS)
+    list(APPEND _lmflow_cli_env
+         "LMFLOW_KERNELS_ARCHIVE=$<TARGET_FILE:lmflow_kernels_archive>")
+    if(NOT MSVC)
+      if(APPLE)
+        set(_lmflow_cli_cxx_runtime c++)
+      else()
+        set(_lmflow_cli_cxx_runtime stdc++)
+      endif()
+      list(APPEND _lmflow_cli_env "LMFLOW_CXX_RUNTIME=${_lmflow_cli_cxx_runtime}")
+    endif()
+    list(APPEND _lmflow_cli_depends lmflow_kernels_archive)
+  endif()
+
+  add_custom_target(lmflow_cli ALL
+    BYPRODUCTS "${_lmflow_cli_binary}"
+    COMMAND ${CMAKE_COMMAND} -E env ${_lmflow_cli_env}
+            ${CARGO} build "$<${_lmflow_optimized}:--release>"
+            ${_lmflow_rust_target_args} --bin lmflow
+    WORKING_DIRECTORY "${LMFLOW_SRC}/cli"
+    DEPENDS ${_lmflow_cli_depends}
+    COMMENT "cargo build ($<IF:${_lmflow_optimized},release,dev> profile) — lmflow CLI"
+    COMMAND_EXPAND_LISTS VERBATIM USES_TERMINAL)
+endif()

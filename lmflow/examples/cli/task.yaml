@@ -1,0 +1,21 @@
+# Minimal Source -> transform -> Sink graph for the lmflow CLI.
+# Relative FileSource/FileSink paths are resolved against this file.
+nodes:
+  - name: source
+    kernel: FileSource
+    output_ports: [values]
+    options:
+      path: input.txt
+
+  - name: scale
+    kernel: ScaleKernel
+    input_ports: [values]
+    output_ports: [scaled]
+    options:
+      factor: 3
+
+  - name: sink
+    kernel: FileSink
+    input_ports: [scaled]
+    options:
+      path: output.txt

@@ -25,13 +25,14 @@ project(lmflow VERSION 0.3.3 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(LMFLOW_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")   # 仓库根:cmake/ · third_party/ · pyproject
-set(LMFLOW_SRC  "${LMFLOW_ROOT}/lmflow")          # 源码根:core/(含 cpp/ include/) · python/
+set(LMFLOW_SRC  "${LMFLOW_ROOT}/lmflow")          # 源码根:core/ · cli/ · cpp/ · include/ · python/
 
 option(LMFLOW_BUILD_TESTS  "Build C++ tests"                          ON)
 option(LMFLOW_BUILD_BENCHMARKS "Build native performance benchmarks" OFF)
 option(LMFLOW_BUILD_PYTHON "Build the pybind11 Python extension"      OFF)
 option(LMFLOW_WITH_CV_TEST "Compile the CV test kernel into _lmflow"  OFF)
 option(LMFLOW_BUILD_KERNELS "Build and link the bundled C++ kernels"   ON)
+option(LMFLOW_BUILD_CLI     "Build the lmflow command-line interface" OFF)
 option(LMFLOW_BUILD_OPENCV_ADAPTER "Build/install the optional OpenCV adapter" OFF)
 option(LMFLOW_BUILD_OPENCL_ADAPTER "Build/install the optional OpenCL adapter" OFF)
 option(LMFLOW_BUILD_VULKAN_ADAPTER "Build/install the optional Vulkan adapter" OFF)
