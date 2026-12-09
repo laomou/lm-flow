@@ -25,6 +25,12 @@ if(LMFLOW_BUILD_SHARED_LIBS)
       ARCHIVE DESTINATION lib)
 endif()
 
+if(LMFLOW_BUILD_CLI)
+  install(PROGRAMS "${_lmflow_cli_binary}"
+      DESTINATION bin
+      RENAME "lmflow${CMAKE_EXECUTABLE_SUFFIX}")
+endif()
+
 include(CMakePackageConfigHelpers)
 configure_package_config_file(
     "${LMFLOW_ROOT}/cmake/lmflowConfig.cmake.in"

@@ -31,10 +31,10 @@
 ```text
 lm-flow/
 ├── lmflow/                    第一方源码
-│   ├── core/                  引擎 —— `lmflow` crate,**纯 Rust**(包名=库名=lmflow → liblmflow.a)
-│   │   ├── build.rs           仓库内 Rust 测试专用的 C++ kernels 构建路径
+│   ├── core/                  引擎 —— `lmflow` crate,默认纯 Rust(→ liblmflow.a)
+│   │   ├── build.rs           CLI 可选链接原生 kernel 归档
 │   │   ├── Cargo.toml · Cargo.lock
-│   │   └── src/ · tests/ · benches/
+│   │   └── src/(bin/lmflow.rs) · tests/ · benches/
 │   ├── include/lmflow/        核心公共头 —— flow.h · flow.hpp · mat.hpp · flow_platform_log.hpp
 │   ├── adapters/opencv/       可选 OpenCV adapter —— <lmflow/opencv.hpp> · lmflow::opencv
 │   ├── cpp/                   C++ 侧(非引擎)—— kernels/(20 个内置算子)· abi_assert.cc · tests/
@@ -42,6 +42,7 @@ lm-flow/
 │   └── examples/              每个示例是独立工程:examples/<lang>/<name>/
 │       ├── cpp/               hello_world/、custom_type/(find_package 或从源码构建)
 │       ├── rust/              hello_world/(独立 cargo 工程)
+│       ├── cli/                FileSource → C++ ScaleKernel → FileSink
 │       ├── python/            hello_world/、async_pipeline/、realtime_pipeline/、opencv_pipeline/
 │       └── {android,ios,harmonyos}/hello_world/   移动端集成示例
 ├── third_party/pybind11/      vendored git 子模块(仅用于构建 Python wheel)
@@ -188,6 +189,47 @@ output_ports: ["out"]
 
 详细设计见 [`docs/design.md`](docs/design.md)。
 
+## 命令行接口
+
+`lmflow` 可执行文件支持校验图、运行自包含图，以及列出已注册算子：
+
+```bash
+cargo run --manifest-path lmflow/core/Cargo.toml --bin lmflow -- \
+  check-config graph.yaml [--json|--dot]
+cargo run --manifest-path lmflow/core/Cargo.toml --bin lmflow -- \
+  run graph.yaml [--json]
+cargo run --manifest-path lmflow/core/Cargo.toml --bin lmflow -- \
+  kernels --json
+cargo run --manifest-path lmflow/core/Cargo.toml --bin lmflow -- --help
+cargo run --manifest-path lmflow/core/Cargo.toml --bin lmflow -- --version
+```
+
+`check-config` 会解析 YAML、展开 `include` 与子图，并校验端口、拓扑、队列策略和
+执行器引用，但不会加载算子或启动工作线程。`run` 会完成同样的建图过程，启动全部
+执行器并等待结束；配置错误或运行失败时返回非零状态。`kernels --json` 输出确定性的
+排序 JSON，并标明每个算子的实现语言。
+
+`run` 内置两个仅属于 CLI 的 Rust 算子，便于构建最小文件流水线：
+
+- `FileSource`：逐行读取非空 `i64`，从输出端口 0 发射数据包。
+- `FileSink`：从输入端口 0 消费 `i64`，每行写出一个值。
+
+它们的 `options.path` 相对于任务 YAML 文件解析。JSON 模式下 stdout 只输出 JSON；引擎和算子日志
+统一写 stderr。YAML 错误、未知算子、非法图和运行错误都会给出清晰诊断并非零退出。
+
+需要让 CLI 包含捆绑的 C++ 算子时，在根 CMake 构建中启用 `LMFLOW_BUILD_CLI`。完整的
+Source → transform → Sink 示例见 [`lmflow/examples/cli`](lmflow/examples/cli)：
+
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release \
+  -DLMFLOW_BUILD_CLI=ON -DLMFLOW_BUILD_TESTS=OFF
+cmake --build build --target lmflow_cli
+./lmflow/core/target/lmflow-cli/release/lmflow \
+  run lmflow/examples/cli/task.yaml --json
+```
+
+编辑器 schema 见 [`docs/lmflow-config.schema.json`](docs/lmflow-config.schema.json)。
+
 ## 原生 SDK(C / C++ / 移动端)
 
 C/C++ 或移动端宿主不走 pip —— 直接用**头文件 + 库**。每个 tag 的 GitHub Release 会附带各平台的
@@ -195,9 +237,12 @@ C/C++ 或移动端宿主不走 pip —— 直接用**头文件 + 库**。每个 
 
 ```text
 lmflow-v0.3.3-linux-x86_64/
+├── bin/lmflow          可执行 CLI（桌面归档）
 ├── include/lmflow/   flow.h · flow.hpp · flow_platform_log.hpp
 └── lib/       liblmflow_core.a · liblmflow_kernels.a · liblmflow.so
 ```
+
+iOS 和 Android 归档只包含 SDK 库，不附带桌面 CLI。
 
 ```cmake
 # 推荐：该 target 会跨平台保留全部静态算子注册对象。
@@ -217,7 +262,8 @@ g++ -std=c++17 -Iinclude my_host.cc \
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release \
-  -DLMFLOW_BUILD_SHARED_LIBS=ON -DLMFLOW_BUILD_KERNELS=ON
+  -DLMFLOW_BUILD_SHARED_LIBS=ON -DLMFLOW_BUILD_KERNELS=ON \
+  -DLMFLOW_BUILD_CLI=ON
 cmake --build build
 ```
 
@@ -229,10 +275,11 @@ C++/原生侧的顶层构建是 CMake。Cargo 只构建纯 Rust core，CMake 单
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release \
   -DLMFLOW_BUILD_SHARED_LIBS=ON \
-  -DLMFLOW_BUILD_KERNELS=ON
+  -DLMFLOW_BUILD_KERNELS=ON \
+  -DLMFLOW_BUILD_CLI=ON
 cmake --build build
-ctest --test-dir build                       # flow.hpp 测试;装了 OpenCV 则含 CV 测试
-cmake --install build --prefix /opt/lmflow   # → headers + lib + lib/cmake/lmflow
+ctest --test-dir build                       # 原生测试 + CLI 冒烟测试
+cmake --install build --prefix /opt/lmflow   # → headers + lib + bin/lmflow + CMake package
 ```
 
 两个开关互相独立：
@@ -241,6 +288,7 @@ cmake --install build --prefix /opt/lmflow   # → headers + lib + lib/cmake/lmf
 - `LMFLOW_BUILD_SHARED_LIBS=OFF`：静态目标由 `liblmflow_core.a` 与可选的 `liblmflow_kernels.a` 组成。
 - `LMFLOW_BUILD_KERNELS=ON`（默认）：`lmflow::lmflow` 包含 20 个官方 C++ kernels。
 - `LMFLOW_BUILD_KERNELS=OFF`：只构建纯 Rust 引擎，不包含捆绑的 C++ 算子。
+- `LMFLOW_BUILD_CLI=ON`：构建并安装 `bin/lmflow`；启用 kernels 时，CLI 可发现并运行捆绑的 C++ 算子。
 
 消费者按边界选择：
 

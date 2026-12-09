@@ -75,3 +75,16 @@ target_include_directories(mat_test PRIVATE "${LMFLOW_SRC}/include")
 target_link_libraries(mat_test PRIVATE lmflow::lmflow)
 add_dependencies(mat_test flow_engine)
 add_test(NAME mat_test COMMAND mat_test)
+
+if(LMFLOW_BUILD_CLI)
+  configure_file("${LMFLOW_ROOT}/lmflow/examples/cli/task.yaml"
+      "${CMAKE_CURRENT_BINARY_DIR}/cli_example/task.yaml" COPYONLY)
+  configure_file("${LMFLOW_ROOT}/lmflow/examples/cli/input.txt"
+      "${CMAKE_CURRENT_BINARY_DIR}/cli_example/input.txt" COPYONLY)
+  add_test(NAME lmflow_cli_smoke
+      COMMAND "${CMAKE_COMMAND}"
+              "-DCLI=${_lmflow_cli_binary}"
+              "-DEXAMPLE_DIR=${CMAKE_CURRENT_BINARY_DIR}/cli_example"
+              -P "${CMAKE_CURRENT_SOURCE_DIR}/cli_smoke.cmake")
+  set_tests_properties(lmflow_cli_smoke PROPERTIES LABELS "cli")
+endif()

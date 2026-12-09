@@ -20,6 +20,7 @@ name = "lmflow"
 crate-type = ["lib", "staticlib"]
 
 [dependencies]
+ctrlc = "3"
 serde = { version = "1", features = ["derive"] }
 serde_yaml = "0.9"
 serde_json = "1"

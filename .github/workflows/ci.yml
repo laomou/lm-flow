@@ -151,7 +151,7 @@ jobs:
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release \
             -DLMFLOW_BUILD_SHARED_LIBS=OFF -DLMFLOW_BUILD_KERNELS=ON \
-            -DLMFLOW_BUILD_BENCHMARKS=ON
+            -DLMFLOW_BUILD_CLI=ON -DLMFLOW_BUILD_BENCHMARKS=ON
           cmake --build build -j
           ctest --test-dir build --output-on-failure
           test ! -e build/lmflow/adapters/opencv \
@@ -161,6 +161,16 @@ jobs:
           cmake --install build --prefix /tmp/sdk
           test ! -e /tmp/sdk/include/lmflow/opencv.hpp \
             || { echo "default SDK unexpectedly installed OpenCV adapter"; exit 1; }
+          test -x /tmp/sdk/bin/lmflow
+          /tmp/sdk/bin/lmflow kernels --json \
+            | jq -e '.schema_version == 1 and any(.kernels[]; .name == "ScaleKernel" and .language == "C++")' > /dev/null
+          if /tmp/sdk/bin/lmflow run /tmp/lmflow-no-such-task.yaml --json \
+              > /tmp/lmflow-cli-failure.json 2> /tmp/lmflow-cli-failure.log; then
+            echo "lmflow run unexpectedly accepted a missing task"; exit 1
+          fi
+          jq -e '.ok == false and (.diagnostics | length > 0)' \
+            /tmp/lmflow-cli-failure.json > /dev/null
+          test -s /tmp/lmflow-cli-failure.log
           cmake -S lmflow/cpp/tests/sdk_consumer -B /tmp/ex \
             -Dlmflow_DIR=/tmp/sdk/lib/cmake/lmflow
           cmake --build /tmp/ex
