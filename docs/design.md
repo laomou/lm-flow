@@ -1,6 +1,6 @@
 # lmflow 设计方案
 
-> 状态:**成品**。Rust 引擎、C ABI、C++ 糖层、可选 OpenCV adapter、20 个内置算子、
+> 状态:**成品**。Rust 引擎、C ABI、C++ 糖层、可选 OpenCV adapter、28 个内置算子、
 > Python 绑定(pybind11)、原生 SDK 发布(各平台头文件+库)、三端文档站全部就位;
 > **326 个测试**(Rust 282 + soak 2 + doctest 3 + Python 39)全绿,TSan 硬门禁 0 竞态。Rust / C++ / Python 三种宿主的
 > hello_world 都输出正确;支持线程池绑核 + 实时优先级(Linux/Android),可交叉编到
@@ -370,7 +370,7 @@ LMFLOW_REGISTER_KERNEL(PassThroughKernel)    // 或 LMFLOW_REGISTER_KERNEL_AS(T,
   whole-archive / force-load；自定义静态算子库也必须采用等价链接方式。
 - **算子与引擎解耦**:注册表(`src/kernel.rs`)是唯一一张语言无关的 `name → vtable` 表,
   C++(`flow.hpp`)、Python(pybind11)、Rust(`trait Kernel`)三条路都汇入同一个
-  `kernel::register`,引擎不知道算子是什么语言写的。内置的 20 个 C++ 算子因此只是**捆绑的
+  `kernel::register`,引擎不知道算子是什么语言写的。内置的 28 个 C++ 算子因此只是**捆绑的
   算子库**、不是引擎的一部分 —— 它们放在 crate 之外(`lmflow/cpp/`,见 §11),**不随发布的
   crate 分发**；由 CMake 构建为独立 `lmflow::kernels` 组件。
 - **引擎不隐式安装任何算子**。Rust 宿主显式调用 `register_kernel`；原生 SDK 与 Python
@@ -1448,7 +1448,7 @@ lm-flow/                          仓库根
 │   │       ├── include/lmflow/opencv.hpp
 │   │       └── tests/opencv_test.cc
 │   ├── cpp/                      C++ 侧(**非引擎**,且在 crate 之外 → 不随发布的 crate 分发)
-│   │   ├── kernels/              20 个内置 C++ 算子(共享实现、自注册)
+│   │   ├── kernels/              28 个内置 C++ 算子(共享实现、自注册)
 │   │   ├── abi_assert.cc         跨界结构体布局的编译期校验
 │   │   └── tests/                flow_hpp_test.cc / buffer_util_test.cc + CMakeLists
 │   ├── python/                   src/bindings.cc(pybind11)+ lmflow 包 + CMakeLists
@@ -1792,7 +1792,7 @@ Debug 三个配置做 `ninja -n` 干跑,断言 profile 与 `--config` 一致,并
 **验证覆盖上的边界**
 
 - **Windows/MSVC 已进入原生 CI**,不再只是交叉 `cargo check`:同一 job 运行纯 Rust 与
-  纯 Rust core 测试，并用 `cl.exe` 独立编译 C11/C++17 公共头、20 个算子、ABI
+  纯 Rust core 测试，并用 `cl.exe` 独立编译 C11/C++17 公共头、28 个算子、ABI
   断言和纯头测试;再用 Visual Studio 生成器分别构建/测试 Debug 与 Release、安装 SDK,
   通过临时最小外部工程验证 `find_package(lmflow)`、静态链接与 ABI 版本,最后构建并运行
   Python 扩展。为此 CMake 按 MSVC 产物名选择 `lmflow.lib`,传播 rustc 实测给出的

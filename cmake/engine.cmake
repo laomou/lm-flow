@@ -131,9 +131,12 @@ if(LMFLOW_BUILD_KERNELS)
   set_target_properties(lmflow_kernels_archive PROPERTIES
     OUTPUT_NAME lmflow_kernels
     POSITION_INDEPENDENT_CODE ON)
-  target_include_directories(lmflow_kernels_archive PUBLIC
-    "$<BUILD_INTERFACE:${LMFLOW_SRC}/include>"
-    "$<INSTALL_INTERFACE:include>")
+  target_include_directories(lmflow_kernels_archive
+    PUBLIC
+      "$<BUILD_INTERFACE:${LMFLOW_SRC}/include>"
+      "$<INSTALL_INTERFACE:include>"
+    PRIVATE
+      "${LMFLOW_ROOT}/third_party/stb")
   target_link_libraries(lmflow_kernels_archive PUBLIC lmflow_core_static)
   add_dependencies(lmflow_kernels_archive flow_engine)
 

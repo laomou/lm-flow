@@ -38,7 +38,7 @@ lm-flow/
 │   │   └── src/ · tests/
 │   ├── include/lmflow/        Public core headers — flow.h · flow.hpp · mat.hpp · flow_platform_log.hpp
 │   ├── adapters/opencv/       Optional OpenCV adapter — <lmflow/opencv.hpp> · lmflow::opencv
-│   ├── cpp/                   C++ side (not the engine) — kernels/ (20 built-ins) · abi_assert.cc · tests/
+│   ├── cpp/                   C++ side (not the engine) — kernels/ (28 built-ins) · abi_assert.cc · tests/
 │   ├── python/                pybind11 bindings (src/) + the lmflow package + CMakeLists
 │   └── examples/              each example is self-contained: examples/<lang>/<name>/
 │       ├── cpp/               hello_world/, custom_type/  (find_package or build-from-source)
@@ -94,7 +94,7 @@ register_kernel::<Double>("Double")?;          // register before building the g
 let g = Graph::from_yaml(yaml)?;
 ```
 
-The published crate is the **pure-Rust engine**. The 20 bundled C++ kernels are a separate CMake
+The published crate is the **pure-Rust engine**. The 28 bundled C++ kernels are a separate CMake
 component and are never compiled by the core crate.
 
 To unit-test a single kernel, use `KernelRunner` from Rust,
@@ -298,7 +298,7 @@ The switches are independent:
 
 - `LMFLOW_BUILD_SHARED_LIBS=ON` (default): install `liblmflow_core.so` and the complete `liblmflow.so`.
 - `LMFLOW_BUILD_SHARED_LIBS=OFF`: expose static CMake targets backed by `liblmflow_core.a` and, when enabled, `liblmflow_kernels.a`.
-- `LMFLOW_BUILD_KERNELS=ON` (default): include the 20 bundled C++ kernels in `lmflow::lmflow`.
+- `LMFLOW_BUILD_KERNELS=ON` (default): include the 28 bundled C++ kernels in `lmflow::lmflow`.
 - `LMFLOW_BUILD_KERNELS=OFF`: build a pure Rust engine only, without bundled C++ kernels.
 - `LMFLOW_BUILD_CLI=ON`: build and install `bin/lmflow`; with kernels enabled, the CLI discovers and runs the bundled C++ kernels.
 

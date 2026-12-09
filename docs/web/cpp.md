@@ -1248,7 +1248,8 @@ language separately, so kernel names remain language-neutral.
 `PassThroughKernel`, `ScaleKernel`, `SumKernel`, `SplitKernel`, `ZipKernel`, `FilterKernel`,
 `StringifyKernel`, `SinkKernel`, `InvertKernel`, `NormalizeKernel`, `MuxKernel`,
 `RangeSourceKernel`, `FeedbackAddKernel`, `BatchSumKernel`, `CastKernel`, `AffineKernel`,
-`ClampKernel`, `ReduceKernel`, `AddScalarKernel`, `MultiplyScalarKernel`.
+`ClampKernel`, `ReduceKernel`, `AddScalarKernel`, `MultiplyScalarKernel`, `ImreadKernel`,
+`ImwriteKernel`, `ImencodeKernel`, `ImdecodeKernel`, `ResizeKernel`, `CropKernel`, `FlipKernel`.
 
 `AddScalarKernel` and `MultiplyScalarKernel` can be used as ordinary Graph Nodes. For small dependent
 operations, put the same Node descriptions inside an explicit `block`. Block is a native Rust-core
@@ -1285,6 +1286,59 @@ alignment, advancing bounds, `SourceDone` — and double as worked examples; see
 [`lmflow/cpp/kernels/`](https://github.com/laomou/lm-flow/tree/main/lmflow/cpp/kernels). They are
 present in the released SDK's `liblmflow.a`, but **not** in the crate published to crates.io, since
 their sources live outside the crate directory.
+
+### Image I/O and geometry kernels
+
+The bundled image operators accept CPU, `U8`, two-dimensional grayscale or three-dimensional
+HWC buffers. Strided and read-only inputs are packed when an operator needs contiguous pixels;
+every transformed output is a newly allocated contiguous Rust Mat buffer. All operators preserve
+the input timestamp.
+
+| Kernel | Input → output | Options |
+| --- | --- | --- |
+| `ImreadKernel` | `STRING` path → `BUFFER` | `color_order: rgb|bgr` (default `rgb`) |
+| `ImwriteKernel` | `BUFFER` → same `BUFFER` | required `path` ending in `.png`, `.jpg`, or `.jpeg`; `color_order`; `quality: 1..100` |
+| `ImencodeKernel` | `BUFFER` → `BYTES` | required `format: png|jpg|jpeg`; `color_order`; `quality` |
+| `ImdecodeKernel` | `BYTES` → `BUFFER` | `color_order` |
+| `ResizeKernel` | `BUFFER` → `BUFFER` | required positive `width`, `height`; `interpolation: nearest` |
+| `CropKernel` | `BUFFER` → `BUFFER` | required positive `width`, `height`; `x`, `y` (default 0) |
+| `FlipKernel` | `BUFFER` → `BUFFER` | `axis: horizontal|vertical` (default `horizontal`) |
+
+`color_order` describes the buffer channel order, not the encoded file order: PNG and JPEG files
+are stored as RGB, and the codec swaps channels when BGR is requested. `ImwriteKernel` forwards
+the original Packet after writing, preserving its metadata as well as its timestamp.
+`ImencodeKernel` and `ImdecodeKernel` perform the same codec work entirely in memory and do not
+touch the filesystem. Geometry operators use nearest-neighbor sampling; the crop rectangle must
+fit inside the source image.
+
+`ImreadKernel` and `ImwriteKernel` are ordinary nodes, so they can be composed with geometry
+operators inside a native Rust Block:
+
+```yaml
+nodes:
+  - name: preprocess
+    input_ports: [path]
+    output_ports: [prepared]
+    block:
+      - name: read
+        kernel: ImreadKernel
+        input_ports: [path]
+        output_ports: [image]
+      - name: resize
+        kernel: ResizeKernel
+        input_ports: [image]
+        output_ports: [resized]
+        options: {width: 640, height: 480, interpolation: nearest}
+      - name: flip
+        kernel: FlipKernel
+        input_ports: [resized]
+        output_ports: [prepared]
+        options: {axis: horizontal}
+```
+
+The codec backend is vendored `stb_image`/`stb_image_write`. It keeps bundled builds portable
+without requiring system libpng or libjpeg packages; applications that need a faster or more
+complete codec can replace the isolated implementation in `lmflow/cpp/kernels/image_io.cc`.
 
 ## Mobile embedding
 

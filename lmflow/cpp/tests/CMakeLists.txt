@@ -88,3 +88,11 @@ if(LMFLOW_BUILD_CLI)
               -P "${CMAKE_CURRENT_SOURCE_DIR}/cli_smoke.cmake")
   set_tests_properties(lmflow_cli_smoke PROPERTIES LABELS "cli")
 endif()
+
+# Image I/O kernels through the real Graph/Kernel path, including Block composition.
+add_executable(image_io_graph_test image_io_graph_test.cc)
+target_include_directories(image_io_graph_test PRIVATE
+  "${LMFLOW_SRC}/include" "${LMFLOW_ROOT}/third_party/stb")
+target_link_libraries(image_io_graph_test PRIVATE lmflow::lmflow)
+add_dependencies(image_io_graph_test flow_engine)
+add_test(NAME image_io_graph_test COMMAND image_io_graph_test)
