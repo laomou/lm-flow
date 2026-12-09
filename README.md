@@ -30,9 +30,12 @@ First-party source lives under `lmflow/`; build files and the vendored submodule
 lm-flow/
 ├── lmflow/                    All first-party source
 │   ├── core/                  Engine — the `lmflow` crate, pure Rust by default (→ liblmflow.a)
-│   │   ├── build.rs            Opt-in native kernel archive linkage for the CLI
 │   │   ├── Cargo.toml · Cargo.lock
-│   │   └── src/ (bin/lmflow.rs) · tests/ · benches/
+│   │   └── src/ · tests/ · benches/
+│   ├── cli/                   Command-line interface — the `lmflow-cli` crate (bin/lmflow)
+│   │   ├── build.rs            Opt-in native kernel archive linkage
+│   │   ├── Cargo.toml · Cargo.lock
+│   │   └── src/ · tests/
 │   ├── include/lmflow/        Public core headers — flow.h · flow.hpp · mat.hpp · flow_platform_log.hpp
 │   ├── adapters/opencv/       Optional OpenCV adapter — <lmflow/opencv.hpp> · lmflow::opencv
 │   ├── cpp/                   C++ side (not the engine) — kernels/ (20 built-ins) · abi_assert.cc · tests/
@@ -195,15 +198,18 @@ The `lmflow` binary validates graphs, runs self-contained graphs, and lists
 registered kernels:
 
 ```bash
-cargo run --manifest-path lmflow/core/Cargo.toml --bin lmflow -- \
+cargo run --manifest-path lmflow/cli/Cargo.toml --bin lmflow -- \
   check-config graph.yaml [--json|--dot]
-cargo run --manifest-path lmflow/core/Cargo.toml --bin lmflow -- \
+cargo run --manifest-path lmflow/cli/Cargo.toml --bin lmflow -- \
   run graph.yaml [--json]
-cargo run --manifest-path lmflow/core/Cargo.toml --bin lmflow -- \
+cargo run --manifest-path lmflow/cli/Cargo.toml --bin lmflow -- \
   kernels --json
-cargo run --manifest-path lmflow/core/Cargo.toml --bin lmflow -- --help
-cargo run --manifest-path lmflow/core/Cargo.toml --bin lmflow -- --version
+cargo run --manifest-path lmflow/cli/Cargo.toml --bin lmflow -- --help
+cargo run --manifest-path lmflow/cli/Cargo.toml --bin lmflow -- --version
 ```
+
+The CLI lives in its own `lmflow/cli` crate, so `lmflow/core` stays a pure engine
+library without CLI-only dependencies or C++ link hooks.
 
 `check-config` parses YAML, resolves `include`, expands subgraphs, and validates
 ports, topology, queue policies, and executor references without loading kernels
@@ -230,7 +236,7 @@ root CMake build. A complete Source → transform → Sink example is available 
 cmake -B build -DCMAKE_BUILD_TYPE=Release \
   -DLMFLOW_BUILD_CLI=ON -DLMFLOW_BUILD_TESTS=OFF
 cmake --build build --target lmflow_cli
-./lmflow/core/target/lmflow-cli/release/lmflow \
+./lmflow/cli/target/release/lmflow \
   run lmflow/examples/cli/task.yaml --json
 ```
 
@@ -305,7 +311,7 @@ target_link_libraries(my_app PRIVATE lmflow::lmflow)     # core + optional bundl
 # target_link_libraries(my_app PRIVATE lmflow::core_static)
 ```
 
-> Rust developers use `cargo` in `lmflow/core`; Python users just `pip install lm-lmflow` (prebuilt wheels). The wheel is built by **scikit-build-core driving this same root CMake** (`-DLMFLOW_BUILD_PYTHON=ON`), so there is one build definition, not three.
+> Rust developers use `cargo` in `lmflow/core` for the engine and `lmflow/cli` for the command-line interface; Python users just `pip install lm-lmflow` (prebuilt wheels). The wheel is built by **scikit-build-core driving this same root CMake** (`-DLMFLOW_BUILD_PYTHON=ON`), so there is one build definition, not three.
 
 Asyncio applications can consume typed output events without polling:
 

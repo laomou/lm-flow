@@ -18,7 +18,7 @@ concurrency:
 #   cross-platform — Windows / Android / macOS / iOS, guarding platform-specific code
 #   integration    — optional OpenCV adapter + Python→C++ CV-kernel proof
 #
-# 布局:源码在 lmflow/(引擎 lmflow/core 是独立 crate),构建文件 + third_party 在仓库根。
+# 布局:源码在 lmflow/(引擎 lmflow/core 与 CLI lmflow/cli 是独立 crate),构建文件 + third_party 在仓库根。
 # 各 job 用 working-directory 或显式路径落到对应目录。
 
 jobs:
@@ -81,6 +81,13 @@ jobs:
           timeout 300 cargo bench --bench dispatch -- --test
           timeout 300 cargo bench --bench throughput -- --test
           timeout 300 cargo bench --bench packet -- --test
+      - name: CLI fmt/clippy/build/test(独立 crate)
+        working-directory: lmflow/cli
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --all-targets -- -D warnings
+          cargo build --all-targets
+          timeout 300 cargo test
       - name: 默认构建必须真的零 C++
         run: |
           A=target/debug/liblmflow.a

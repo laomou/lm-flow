@@ -32,9 +32,12 @@
 lm-flow/
 ├── lmflow/                    第一方源码
 │   ├── core/                  引擎 —— `lmflow` crate,默认纯 Rust(→ liblmflow.a)
+│   │   ├── Cargo.toml · Cargo.lock
+│   │   └── src/ · tests/ · benches/
+│   ├── cli/                   命令行接口 —— `lmflow-cli` crate(bin/lmflow)
 │   │   ├── build.rs           CLI 可选链接原生 kernel 归档
 │   │   ├── Cargo.toml · Cargo.lock
-│   │   └── src/(bin/lmflow.rs) · tests/ · benches/
+│   │   └── src/ · tests/
 │   ├── include/lmflow/        核心公共头 —— flow.h · flow.hpp · mat.hpp · flow_platform_log.hpp
 │   ├── adapters/opencv/       可选 OpenCV adapter —— <lmflow/opencv.hpp> · lmflow::opencv
 │   ├── cpp/                   C++ 侧(非引擎)—— kernels/(20 个内置算子)· abi_assert.cc · tests/
@@ -194,15 +197,18 @@ output_ports: ["out"]
 `lmflow` 可执行文件支持校验图、运行自包含图，以及列出已注册算子：
 
 ```bash
-cargo run --manifest-path lmflow/core/Cargo.toml --bin lmflow -- \
+cargo run --manifest-path lmflow/cli/Cargo.toml --bin lmflow -- \
   check-config graph.yaml [--json|--dot]
-cargo run --manifest-path lmflow/core/Cargo.toml --bin lmflow -- \
+cargo run --manifest-path lmflow/cli/Cargo.toml --bin lmflow -- \
   run graph.yaml [--json]
-cargo run --manifest-path lmflow/core/Cargo.toml --bin lmflow -- \
+cargo run --manifest-path lmflow/cli/Cargo.toml --bin lmflow -- \
   kernels --json
-cargo run --manifest-path lmflow/core/Cargo.toml --bin lmflow -- --help
-cargo run --manifest-path lmflow/core/Cargo.toml --bin lmflow -- --version
+cargo run --manifest-path lmflow/cli/Cargo.toml --bin lmflow -- --help
+cargo run --manifest-path lmflow/cli/Cargo.toml --bin lmflow -- --version
 ```
+
+CLI 位于独立的 `lmflow/cli` crate 中，因此 `lmflow/core` 保持为纯引擎库，不包含
+CLI 专用依赖或 C++ 链接钩子。
 
 `check-config` 会解析 YAML、展开 `include` 与子图，并校验端口、拓扑、队列策略和
 执行器引用，但不会加载算子或启动工作线程。`run` 会完成同样的建图过程，启动全部
@@ -224,7 +230,7 @@ Source → transform → Sink 示例见 [`lmflow/examples/cli`](lmflow/examples/
 cmake -B build -DCMAKE_BUILD_TYPE=Release \
   -DLMFLOW_BUILD_CLI=ON -DLMFLOW_BUILD_TESTS=OFF
 cmake --build build --target lmflow_cli
-./lmflow/core/target/lmflow-cli/release/lmflow \
+./lmflow/cli/target/release/lmflow \
   run lmflow/examples/cli/task.yaml --json
 ```
 
@@ -299,7 +305,7 @@ target_link_libraries(my_app PRIVATE lmflow::lmflow)     # core + 可选官方 k
 # target_link_libraries(my_app PRIVATE lmflow::core_static)
 ```
 
-> Rust 开发者在 `lmflow/core` 里用 `cargo`;Python 用户直接 `pip install lm-lmflow`(预编 wheel)。
+> Rust 开发者在 `lmflow/core` 里用 `cargo` 构建引擎，在 `lmflow/cli` 里构建命令行；Python 用户直接 `pip install lm-lmflow`(预编 wheel)。
 > wheel 由 **scikit-build-core 驱动这同一份根 CMake**(`-DLMFLOW_BUILD_PYTHON=ON`)构建 —— 一份构建定义,而非三份。
 
 C ABI 是唯一稳定接口(`lmflow/flow.h`)；`flow.hpp` 是可选的 C++ 算子糖层，`mat.hpp`

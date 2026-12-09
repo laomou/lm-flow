@@ -14,7 +14,7 @@ cmake --build build --target lmflow_cli
 Run the example from the repository root:
 
 ```sh
-./lmflow/core/target/lmflow-cli/release/lmflow \
+./lmflow/cli/target/release/lmflow \
   run lmflow/examples/cli/task.yaml --json
 ```
 

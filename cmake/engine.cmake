@@ -185,9 +185,9 @@ endif()
 add_library(lmflow::lmflow ALIAS lmflow_complete)
 
 if(LMFLOW_BUILD_CLI)
-  # Keep the CLI in a separate Cargo target directory: linking the bundled kernel
-  # archive changes the Rust link inputs and must not replace the pure core staticlib.
-  set(_lmflow_cli_target_dir "${LMFLOW_SRC}/core/target/lmflow-cli")
+  # The CLI is a separate crate with its own target directory: linking the bundled
+  # kernel archive changes its Rust link inputs and must not affect the pure core.
+  set(_lmflow_cli_target_dir "${LMFLOW_SRC}/cli/target")
   if(LMFLOW_RUST_TARGET)
     set(_lmflow_cli_profile_dir "${_lmflow_cli_target_dir}/${LMFLOW_RUST_TARGET}")
   else()
@@ -216,7 +216,7 @@ if(LMFLOW_BUILD_CLI)
     COMMAND ${CMAKE_COMMAND} -E env ${_lmflow_cli_env}
             ${CARGO} build "$<${_lmflow_optimized}:--release>"
             ${_lmflow_rust_target_args} --bin lmflow
-    WORKING_DIRECTORY "${LMFLOW_SRC}/core"
+    WORKING_DIRECTORY "${LMFLOW_SRC}/cli"
     DEPENDS ${_lmflow_cli_depends}
     COMMENT "cargo build ($<IF:${_lmflow_optimized},release,dev> profile) — lmflow CLI"
     COMMAND_EXPAND_LISTS VERBATIM USES_TERMINAL)
