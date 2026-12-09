@@ -40,12 +40,12 @@ lm-flow/
 │   │   └── src/ · tests/
 │   ├── include/lmflow/        核心公共头 —— flow.h · flow.hpp · mat.hpp · flow_platform_log.hpp
 │   ├── adapters/opencv/       可选 OpenCV adapter —— <lmflow/opencv.hpp> · lmflow::opencv
-│   ├── cpp/                   C++ 侧(非引擎)—— kernels/(20 个内置算子)· abi_assert.cc · tests/
+│   ├── cpp/                   C++ 侧(非引擎)—— kernels/(20 个内置算子 + 4 个可选 OpenCV I/O)· abi_assert.cc · tests/
 │   ├── python/                pybind11 绑定(src/)+ lmflow 包 + CMakeLists
 │   └── examples/              每个示例是独立工程:examples/<lang>/<name>/
 │       ├── cpp/               hello_world/、custom_type/(find_package 或从源码构建)
 │       ├── rust/              hello_world/(独立 cargo 工程)
-│       ├── cli/                FileSource → C++ ScaleKernel → FileSink
+│       ├── cli/                FileSource → C++ ScaleKernel → FileSink;image_io/(OpenCV)
 │       ├── python/            hello_world/、async_pipeline/、realtime_pipeline/、opencv_pipeline/
 │       └── {android,ios,harmonyos}/hello_world/   移动端集成示例
 ├── third_party/pybind11/      vendored git 子模块(仅用于构建 Python wheel)
@@ -96,7 +96,7 @@ let g = Graph::from_yaml(yaml)?;
 ```
 
 发布出去的 crate 是**纯 Rust 引擎**；20 个官方 C++ kernels 是独立 CMake 组件，
-core crate 永远不会编译它们。
+core crate 永远不会编译它们。另有 4 个 OpenCV 图像 I/O 算子，仅在启用可选 OpenCV adapter 时构建。
 
 如需对单个算子做单元测试，可使用 Rust 的 `KernelRunner`、
 C++ 的 `lmflow::KernelRunner` 或 Python 的 `lmflow.KernelRunner`。它直接驱动
@@ -223,6 +223,22 @@ CLI 专用依赖或 C++ 链接钩子。
 它们的 `options.path` 相对于任务 YAML 文件解析。JSON 模式下 stdout 只输出 JSON；引擎和算子日志
 统一写 stderr。YAML 错误、未知算子、非法图和运行错误都会给出清晰诊断并非零退出。
 
+启用 OpenCV 的构建还会注册 4 个可选 C++ 图像算子：
+
+- `ImReadKernel`：Source，将 `options.path` 读为一个 `BUFFER`；`options.flags` 默认为
+  `cv::IMREAD_COLOR`。
+- `ImWriteKernel`：Sink，将输入 `BUFFER` 写入 `options.path`；可选整数数组
+  `options.params` 会传给 `cv::imwrite`。
+- `ImEncodeKernel`：将 `BUFFER` 编码为 `BYTES`；必须提供 `options.ext`，可选整数数组
+  `options.params` 会传给 `cv::imencode`。
+- `ImDecodeKernel`：将编码后的 `BYTES` 解码为 `BUFFER`；可选 `options.flags` 默认为
+  `cv::IMREAD_COLOR`。
+
+`ImReadKernel` 和 `ImWriteKernel` 的相对路径按任务 YAML 文件解析。`ImEncodeKernel` 和
+`ImDecodeKernel` 会保留数据包时间戳与元数据。这些算子依赖 OpenCV `imgcodecs`，默认构建
+不会包含。完整的 `ImRead → ImEncode → ImDecode → ImWrite` 示例见
+[`lmflow/examples/cli/image_io`](lmflow/examples/cli/image_io)。
+
 需要让 CLI 包含捆绑的 C++ 算子时，在根 CMake 构建中启用 `LMFLOW_BUILD_CLI`。完整的
 Source → transform → Sink 示例见 [`lmflow/examples/cli`](lmflow/examples/cli)：
 
@@ -232,6 +248,18 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release \
 cmake --build build --target lmflow_cli
 ./lmflow/cli/target/release/lmflow \
   run lmflow/examples/cli/task.yaml --json
+```
+
+构建图像 I/O 示例前，请安装 OpenCV 开发文件（包含 `imgcodecs`）并启用可选 adapter：
+
+```bash
+cmake -B build-opencv -DCMAKE_BUILD_TYPE=Release \
+  -DLMFLOW_BUILD_CLI=ON -DLMFLOW_BUILD_TESTS=OFF \
+  -DLMFLOW_BUILD_OPENCV_ADAPTER=ON
+cmake --build build-opencv --target lmflow_cli
+# 示例自带一个小 input.png,也可替换为任意 OpenCV 可读图像。
+./lmflow/cli/target/release/lmflow \
+  run lmflow/examples/cli/image_io/task.yaml --json
 ```
 
 编辑器 schema 见 [`docs/lmflow-config.schema.json`](docs/lmflow-config.schema.json)。

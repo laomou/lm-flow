@@ -76,15 +76,35 @@ target_link_libraries(mat_test PRIVATE lmflow::lmflow)
 add_dependencies(mat_test flow_engine)
 add_test(NAME mat_test COMMAND mat_test)
 
+if(LMFLOW_BUILD_OPENCV_ADAPTER)
+  add_executable(image_io_graph_test image_io_graph_test.cc)
+  target_include_directories(image_io_graph_test PRIVATE "${LMFLOW_SRC}/include")
+  target_link_libraries(image_io_graph_test PRIVATE
+    lmflow::lmflow lmflow_opencv_support)
+  add_dependencies(image_io_graph_test flow_engine)
+  add_test(NAME image_io_graph_test COMMAND image_io_graph_test)
+endif()
+
 if(LMFLOW_BUILD_CLI)
   configure_file("${LMFLOW_ROOT}/lmflow/examples/cli/task.yaml"
       "${CMAKE_CURRENT_BINARY_DIR}/cli_example/task.yaml" COPYONLY)
   configure_file("${LMFLOW_ROOT}/lmflow/examples/cli/input.txt"
       "${CMAKE_CURRENT_BINARY_DIR}/cli_example/input.txt" COPYONLY)
+  set(_lmflow_cli_smoke_args)
+  if(LMFLOW_BUILD_OPENCV_ADAPTER)
+    configure_file("${LMFLOW_ROOT}/lmflow/examples/cli/image_io/task.yaml"
+        "${CMAKE_CURRENT_BINARY_DIR}/cli_image_example/task.yaml" COPYONLY)
+    configure_file("${LMFLOW_ROOT}/lmflow/examples/cli/image_io/input.png"
+        "${CMAKE_CURRENT_BINARY_DIR}/cli_image_example/input.png" COPYONLY)
+    list(APPEND _lmflow_cli_smoke_args
+        "-DIMAGE_EXAMPLE_DIR=${CMAKE_CURRENT_BINARY_DIR}/cli_image_example"
+        "-DEXPECT_OPENCV_KERNELS=ON")
+  endif()
   add_test(NAME lmflow_cli_smoke
       COMMAND "${CMAKE_COMMAND}"
               "-DCLI=${_lmflow_cli_binary}"
               "-DEXAMPLE_DIR=${CMAKE_CURRENT_BINARY_DIR}/cli_example"
+              ${_lmflow_cli_smoke_args}
               -P "${CMAKE_CURRENT_SOURCE_DIR}/cli_smoke.cmake")
   set_tests_properties(lmflow_cli_smoke PROPERTIES LABELS "cli")
 endif()

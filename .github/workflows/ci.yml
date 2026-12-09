@@ -475,9 +475,12 @@ jobs:
         run: |
           cmake -S . -B build-opencv -DCMAKE_BUILD_TYPE=Release \
             -DLMFLOW_BUILD_SHARED_LIBS=OFF -DLMFLOW_BUILD_KERNELS=ON \
-            -DLMFLOW_BUILD_TESTS=ON -DLMFLOW_BUILD_OPENCV_ADAPTER=ON
+            -DLMFLOW_BUILD_CLI=ON -DLMFLOW_BUILD_TESTS=ON \
+            -DLMFLOW_BUILD_OPENCV_ADAPTER=ON
           cmake --build build-opencv --parallel
-          ctest --test-dir build-opencv -R lmflow_opencv_test --output-on-failure
+          ctest --test-dir build-opencv \
+            -R '(lmflow_opencv_test|image_io_graph_test|lmflow_cli_smoke)' \
+            --output-on-failure
           cmake --install build-opencv --prefix /tmp/lmflow-opencv-sdk
       - name: 已安装 OpenCV component 可消费
         run: |

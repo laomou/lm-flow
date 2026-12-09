@@ -1,4 +1,4 @@
-find_package(OpenCV REQUIRED COMPONENTS core)
+find_package(OpenCV REQUIRED COMPONENTS core imgcodecs)
 
 add_library(lmflow_opencv_support INTERFACE)
 target_include_directories(lmflow_opencv_support INTERFACE

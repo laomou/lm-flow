@@ -26,6 +26,11 @@ if(@LMFLOW_BUILD_KERNELS@ AND NOT TARGET lmflow::kernels)
     IMPORTED_LOCATION "${PACKAGE_PREFIX_DIR}/lib/@CMAKE_STATIC_LIBRARY_PREFIX@lmflow_kernels@CMAKE_STATIC_LIBRARY_SUFFIX@"
     INTERFACE_INCLUDE_DIRECTORIES "${PACKAGE_PREFIX_DIR}/include")
   target_link_libraries(lmflow::kernels_archive INTERFACE lmflow::core_static)
+  if(@LMFLOW_BUILD_OPENCV_ADAPTER@)
+    # The installed archive also contains the optional image I/O kernels.
+    find_dependency(OpenCV REQUIRED COMPONENTS core imgcodecs)
+    target_link_libraries(lmflow::kernels_archive INTERFACE ${OpenCV_LIBS})
+  endif()
 
   add_library(lmflow::kernels INTERFACE IMPORTED)
   if(MSVC)
@@ -88,7 +93,7 @@ endif()
 set(lmflow_opencv_FOUND FALSE)
 if("opencv" IN_LIST lmflow_FIND_COMPONENTS)
   if(@LMFLOW_BUILD_OPENCV_ADAPTER@)
-    find_dependency(OpenCV REQUIRED COMPONENTS core)
+    find_dependency(OpenCV REQUIRED COMPONENTS core imgcodecs)
     if(NOT TARGET lmflow::opencv)
       add_library(lmflow::opencv INTERFACE IMPORTED)
       set_target_properties(lmflow::opencv PROPERTIES

@@ -22,6 +22,8 @@ use serde_yaml::Value as YamlValue;
 
 const FILE_SOURCE: &str = "FileSource";
 const FILE_SINK: &str = "FileSink";
+const IM_READ: &str = "ImReadKernel";
+const IM_WRITE: &str = "ImWriteKernel";
 
 fn usage() -> &'static str {
     "usage: lmflow check-config <graph.yaml> [--json|--dot]\n       lmflow run <graph.yaml> [--json]\n       lmflow kernels [--json]\n       lmflow --help | --version"
@@ -33,7 +35,8 @@ fn help() -> &'static str {
        check-config <graph.yaml> [--json|--dot]\n      \
            Parse, expand, and validate a graph without loading kernels or starting threads.\n  \
        run <graph.yaml> [--json]\n      \
-           Build and run a self-contained graph. FileSource/FileSink read and write I64 lines.\n  \
+           Build and run a self-contained graph. FileSource/FileSink read and write I64 lines;\n      \
+           OpenCV builds also provide ImReadKernel/ImWriteKernel and ImEncodeKernel/ImDecodeKernel.\n  \
        kernels [--json]\n      \
            List registered kernels and their implementation language.\n\n\
      Options:\n  \
@@ -320,7 +323,10 @@ fn resolve_node_paths(
             resolve_node_paths(child, base, &format!("{context}.block[{index}]"))?;
         }
     }
-    if node.kernel != FILE_SOURCE && node.kernel != FILE_SINK {
+    if !matches!(
+        node.kernel.as_str(),
+        FILE_SOURCE | FILE_SINK | IM_READ | IM_WRITE
+    ) {
         return Ok(());
     }
     let raw_path = node
@@ -620,5 +626,40 @@ fn stats_name(level: StatsLevel) -> &'static str {
         StatsLevel::Off => "off",
         StatsLevel::Basic => "basic",
         StatsLevel::Full => "full",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(kernel: &str, path: &str) -> lmflow::config::NodeConfig {
+        serde_yaml::from_str(&format!("kernel: {kernel}\noptions:\n  path: '{path}'\n")).unwrap()
+    }
+
+    #[test]
+    fn image_paths_resolve_relative_to_task_file() {
+        let base = Path::new("examples/image_io");
+        for kernel in ["ImReadKernel", "ImWriteKernel"] {
+            let mut node = node(kernel, "frame.png");
+            resolve_node_paths(&mut node, base, "nodes[0]").unwrap();
+            assert_eq!(
+                node.options["path"].as_str(),
+                Some("examples/image_io/frame.png")
+            );
+        }
+    }
+
+    #[test]
+    fn absolute_image_paths_are_preserved() {
+        let absolute = std::env::current_dir()
+            .unwrap()
+            .join("images")
+            .join("frame.png")
+            .display()
+            .to_string();
+        let mut node = node("ImReadKernel", &absolute);
+        resolve_node_paths(&mut node, Path::new("elsewhere"), "nodes[0]").unwrap();
+        assert_eq!(node.options["path"].as_str(), Some(absolute.as_str()));
     }
 }

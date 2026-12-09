@@ -125,6 +125,13 @@ endfunction()
 if(LMFLOW_BUILD_KERNELS)
   file(GLOB _lmflow_kernel_sources CONFIGURE_DEPENDS
        "${LMFLOW_SRC}/cpp/kernels/*.cc")
+  if(LMFLOW_BUILD_OPENCV_ADAPTER)
+    # Image I/O kernels are optional: keep OpenCV out of the default kernel archive.
+    find_package(OpenCV REQUIRED COMPONENTS core imgcodecs)
+    file(GLOB _lmflow_opencv_kernel_sources CONFIGURE_DEPENDS
+         "${LMFLOW_SRC}/cpp/kernels/opencv/*.cc")
+    list(APPEND _lmflow_kernel_sources ${_lmflow_opencv_kernel_sources})
+  endif()
   add_library(lmflow_kernels_archive STATIC
     ${_lmflow_kernel_sources}
     "${LMFLOW_SRC}/cpp/abi_assert.cc")
@@ -135,6 +142,13 @@ if(LMFLOW_BUILD_KERNELS)
     "$<BUILD_INTERFACE:${LMFLOW_SRC}/include>"
     "$<INSTALL_INTERFACE:include>")
   target_link_libraries(lmflow_kernels_archive PUBLIC lmflow_core_static)
+  if(LMFLOW_BUILD_OPENCV_ADAPTER)
+    target_include_directories(lmflow_kernels_archive PRIVATE
+      "${LMFLOW_SRC}/adapters/opencv/include"
+      ${OpenCV_INCLUDE_DIRS})
+    # Static consumers must resolve codec symbols pulled in by the image kernels.
+    target_link_libraries(lmflow_kernels_archive PUBLIC ${OpenCV_LIBS})
+  endif()
   add_dependencies(lmflow_kernels_archive flow_engine)
 
   add_library(lmflow_kernels INTERFACE)
@@ -207,6 +221,56 @@ if(LMFLOW_BUILD_CLI)
         set(_lmflow_cli_cxx_runtime stdc++)
       endif()
       list(APPEND _lmflow_cli_env "LMFLOW_CXX_RUNTIME=${_lmflow_cli_cxx_runtime}")
+    endif()
+    if(LMFLOW_BUILD_OPENCV_ADAPTER)
+      # Cargo bypasses CMake targets, so forward the native libraries and their
+      # linker search directories explicitly. Use a delimiter that is not special
+      # to CMake lists or shell command lines.
+      set(_lmflow_cli_native_libs)
+      set(_lmflow_cli_native_search)
+      foreach(_opencv_lib IN LISTS OpenCV_LIBS)
+        if(TARGET "${_opencv_lib}")
+          get_target_property(_opencv_lib_type "${_opencv_lib}" TYPE)
+          if(_opencv_lib_type STREQUAL "STATIC_LIBRARY")
+            set(_opencv_link_kind static)
+          else()
+            set(_opencv_link_kind dylib)
+          endif()
+          list(APPEND _lmflow_cli_native_libs
+               "${_opencv_link_kind}=${_opencv_lib}")
+          list(APPEND _lmflow_cli_native_search
+               "$<TARGET_LINKER_FILE_DIR:${_opencv_lib}>")
+        elseif(IS_ABSOLUTE "${_opencv_lib}")
+          get_filename_component(_opencv_lib_dir "${_opencv_lib}" DIRECTORY)
+          get_filename_component(_opencv_lib_name "${_opencv_lib}" NAME)
+          if(_opencv_lib_name MATCHES "\\.a$")
+            set(_opencv_link_kind static)
+          else()
+            set(_opencv_link_kind dylib)
+          endif()
+          string(REGEX REPLACE "^lib" "" _opencv_lib_name "${_opencv_lib_name}")
+          string(REGEX REPLACE "\\.(so|dylib|a|lib)(\\..*)?$" ""
+                 _opencv_lib_name "${_opencv_lib_name}")
+          # macOS libraries may use names such as libopencv_core.4.6.dylib.
+          string(REGEX REPLACE "\\.[0-9].*$" "" _opencv_lib_name "${_opencv_lib_name}")
+          list(APPEND _lmflow_cli_native_libs
+               "${_opencv_link_kind}=${_opencv_lib_name}")
+          list(APPEND _lmflow_cli_native_search "${_opencv_lib_dir}")
+        elseif(_opencv_lib MATCHES "^-l(.+)$")
+          list(APPEND _lmflow_cli_native_libs "dylib=${CMAKE_MATCH_1}")
+        else()
+          message(FATAL_ERROR
+                  "Unsupported OpenCV_LIBS entry for CLI linking: ${_opencv_lib}")
+        endif()
+      endforeach()
+      list(REMOVE_DUPLICATES _lmflow_cli_native_libs)
+      list(REMOVE_DUPLICATES _lmflow_cli_native_search)
+      list(JOIN _lmflow_cli_native_libs "|" _lmflow_cli_native_libs_env)
+      list(JOIN _lmflow_cli_native_search "|" _lmflow_cli_native_search_env)
+      list(APPEND _lmflow_cli_env
+           "LMFLOW_NATIVE_LINK_LIBS=${_lmflow_cli_native_libs_env}")
+      list(APPEND _lmflow_cli_env
+           "LMFLOW_NATIVE_LINK_SEARCH=${_lmflow_cli_native_search_env}")
     endif()
     list(APPEND _lmflow_cli_depends lmflow_kernels_archive)
   endif()

@@ -1,0 +1,28 @@
+# Optional OpenCV image I/O graph for the lmflow CLI.
+# Relative ImReadKernel/ImWriteKernel paths are resolved against this file.
+nodes:
+  - name: read
+    kernel: ImReadKernel
+    output_ports: [image]
+    options:
+      path: input.png
+
+  - name: encode
+    kernel: ImEncodeKernel
+    input_ports: [image]
+    output_ports: [encoded]
+    options:
+      ext: .png
+
+  - name: decode
+    kernel: ImDecodeKernel
+    input_ports: [encoded]
+    output_ports: [decoded]
+    options:
+      flags: 1  # cv::IMREAD_COLOR
+
+  - name: write
+    kernel: ImWriteKernel
+    input_ports: [decoded]
+    options:
+      path: output.png

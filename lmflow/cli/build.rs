@@ -1,9 +1,26 @@
 use std::env;
 use std::path::PathBuf;
 
+fn env_list(name: &str) -> Vec<String> {
+    match env::var(name) {
+        Ok(value) if value.is_empty() => Vec::new(),
+        Ok(value) => value
+            .split('|')
+            .filter(|entry| !entry.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        Err(env::VarError::NotPresent) => Vec::new(),
+        Err(env::VarError::NotUnicode(_)) => {
+            panic!("{name} must be valid UTF-8")
+        }
+    }
+}
+
 fn main() {
     println!("cargo:rerun-if-env-changed=LMFLOW_KERNELS_ARCHIVE");
     println!("cargo:rerun-if-env-changed=LMFLOW_CXX_RUNTIME");
+    println!("cargo:rerun-if-env-changed=LMFLOW_NATIVE_LINK_LIBS");
+    println!("cargo:rerun-if-env-changed=LMFLOW_NATIVE_LINK_SEARCH");
 
     let Some(archive) = env::var_os("LMFLOW_KERNELS_ARCHIVE") else {
         return;
@@ -58,5 +75,19 @@ fn main() {
             "LMFLOW_CXX_RUNTIME must not be empty when set"
         );
         println!("cargo:rustc-link-lib=dylib={runtime}");
+    }
+
+    for directory in env_list("LMFLOW_NATIVE_LINK_SEARCH") {
+        println!("cargo:rustc-link-search=native={directory}");
+    }
+    for library in env_list("LMFLOW_NATIVE_LINK_LIBS") {
+        let (kind, name) = library
+            .split_once('=')
+            .unwrap_or(("dylib", library.as_str()));
+        assert!(
+            matches!(kind, "dylib" | "static") && !name.is_empty(),
+            "invalid LMFLOW_NATIVE_LINK_LIBS entry: {library}"
+        );
+        println!("cargo:rustc-link-lib={kind}={name}");
     }
 }

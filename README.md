@@ -38,12 +38,12 @@ lm-flow/
 │   │   └── src/ · tests/
 │   ├── include/lmflow/        Public core headers — flow.h · flow.hpp · mat.hpp · flow_platform_log.hpp
 │   ├── adapters/opencv/       Optional OpenCV adapter — <lmflow/opencv.hpp> · lmflow::opencv
-│   ├── cpp/                   C++ side (not the engine) — kernels/ (20 built-ins) · abi_assert.cc · tests/
+│   ├── cpp/                   C++ side (not the engine) — kernels/ (20 built-ins + 4 optional OpenCV I/O) · abi_assert.cc · tests/
 │   ├── python/                pybind11 bindings (src/) + the lmflow package + CMakeLists
 │   └── examples/              each example is self-contained: examples/<lang>/<name>/
 │       ├── cpp/               hello_world/, custom_type/  (find_package or build-from-source)
 │       ├── rust/              hello_world/  (a standalone cargo project)
-│       ├── cli/                FileSource → C++ ScaleKernel → FileSink
+│       ├── cli/                FileSource → C++ ScaleKernel → FileSink; image_io/ (OpenCV)
 │       ├── python/            hello_world/, async_pipeline/, realtime_pipeline/, opencv_pipeline/
 │       └── {android,ios,harmonyos}/hello_world/   mobile integration examples
 ├── third_party/pybind11/      vendored git submodule (only used to build the Python wheel)
@@ -95,7 +95,8 @@ let g = Graph::from_yaml(yaml)?;
 ```
 
 The published crate is the **pure-Rust engine**. The 20 bundled C++ kernels are a separate CMake
-component and are never compiled by the core crate.
+component and are never compiled by the core crate. Four additional OpenCV image-I/O kernels
+are built only when the optional OpenCV adapter is enabled.
 
 To unit-test a single kernel, use `KernelRunner` from Rust,
 `lmflow::KernelRunner` from C++, or `lmflow.KernelRunner` from Python. It directly
@@ -228,6 +229,23 @@ written only to stdout; engine and kernel logs always go to stderr. Bad YAML,
 unknown kernels, invalid graphs, and runtime errors produce clear diagnostics and
 a nonzero exit status.
 
+OpenCV-enabled builds also register four optional C++ image kernels:
+
+- `ImReadKernel` is a source that reads `options.path` into one `BUFFER`; `options.flags`
+  defaults to `cv::IMREAD_COLOR`.
+- `ImWriteKernel` writes each input `BUFFER` to `options.path`; optional integer-array
+  `options.params` are forwarded to `cv::imwrite`.
+- `ImEncodeKernel` transforms `BUFFER` to encoded `BYTES`; `options.ext` is required and
+  optional integer-array `options.params` are forwarded to `cv::imencode`.
+- `ImDecodeKernel` transforms encoded `BYTES` to `BUFFER`; optional `options.flags`
+  defaults to `cv::IMREAD_COLOR`.
+
+`ImReadKernel` and `ImWriteKernel` resolve relative paths against the task YAML file.
+`ImEncodeKernel` and `ImDecodeKernel` preserve packet timestamps and metadata. These
+kernels require OpenCV `imgcodecs` and are absent from default builds. A complete
+`ImRead → ImEncode → ImDecode → ImWrite` example is available at
+[`lmflow/examples/cli/image_io`](lmflow/examples/cli/image_io).
+
 To include the bundled C++ kernels in the CLI, enable `LMFLOW_BUILD_CLI` in the
 root CMake build. A complete Source → transform → Sink example is available at
 [`lmflow/examples/cli`](lmflow/examples/cli):
@@ -238,6 +256,19 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release \
 cmake --build build --target lmflow_cli
 ./lmflow/cli/target/release/lmflow \
   run lmflow/examples/cli/task.yaml --json
+```
+
+To build the image-I/O example, install OpenCV development files (including
+`imgcodecs`) and enable the optional adapter:
+
+```bash
+cmake -B build-opencv -DCMAKE_BUILD_TYPE=Release \
+  -DLMFLOW_BUILD_CLI=ON -DLMFLOW_BUILD_TESTS=OFF \
+  -DLMFLOW_BUILD_OPENCV_ADAPTER=ON
+cmake --build build-opencv --target lmflow_cli
+# The example includes a tiny input.png; replace it with any OpenCV-readable image.
+./lmflow/cli/target/release/lmflow \
+  run lmflow/examples/cli/image_io/task.yaml --json
 ```
 
 The JSON output is suitable for CI tooling. An editor schema is available at
