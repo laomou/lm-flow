@@ -124,7 +124,8 @@ endfunction()
 
 if(LMFLOW_BUILD_KERNELS)
   file(GLOB _lmflow_kernel_sources CONFIGURE_DEPENDS
-       "${LMFLOW_SRC}/cpp/kernels/*.cc")
+       "${LMFLOW_SRC}/cpp/kernels/*.cc"
+       "${LMFLOW_SRC}/cpp/kernels/cv/*.cc")
   add_library(lmflow_kernels_archive STATIC
     ${_lmflow_kernel_sources}
     "${LMFLOW_SRC}/cpp/abi_assert.cc")

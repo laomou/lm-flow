@@ -1287,7 +1287,7 @@ alignment, advancing bounds, `SourceDone` — and double as worked examples; see
 present in the released SDK's `liblmflow.a`, but **not** in the crate published to crates.io, since
 their sources live outside the crate directory.
 
-### Image I/O and geometry kernels
+### Image/CV kernels
 
 The bundled image operators accept CPU, `U8`, two-dimensional grayscale or three-dimensional
 HWC buffers. Strided and read-only inputs are packed when an operator needs contiguous pixels;
@@ -1338,7 +1338,7 @@ nodes:
 
 The codec backend is vendored `stb_image`/`stb_image_write`. It keeps bundled builds portable
 without requiring system libpng or libjpeg packages; applications that need a faster or more
-complete codec can replace the isolated implementation in `lmflow/cpp/kernels/image_io.cc`.
+complete codec can replace the isolated implementation in `lmflow/cpp/kernels/cv/image_io.cc`.
 
 ## Mobile embedding
 

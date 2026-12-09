@@ -1,7 +1,7 @@
 # stb single-header libraries
 
 This directory vendors the image codec implementation used by LMFlow's bundled C++
-image kernels. It is an implementation detail of `lmflow/cpp/kernels/image_io.cc`; the
+image kernels. It is an implementation detail of `lmflow/cpp/kernels/cv/image_io.cc`; the
 public LMFlow API does not expose stb types.
 
 - Upstream: https://github.com/nothings/stb
