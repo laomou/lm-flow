@@ -33,7 +33,7 @@ lm-flow/
 │   │   ├── build.rs           Repository-only Rust test path for bundled C++ kernels
 │   │   ├── Cargo.toml · Cargo.lock
 │   │   └── src/ · tests/ · benches/
-│   ├── include/lmflow/        Public core headers — flow.h · flow.hpp · flow_platform_log.hpp
+│   ├── include/lmflow/        Public core headers — flow.h · flow.hpp · mat.hpp · flow_platform_log.hpp
 │   ├── adapters/opencv/       Optional OpenCV adapter — <lmflow/opencv.hpp> · lmflow::opencv
 │   ├── cpp/                   C++ side (not the engine) — kernels/ (20 built-ins) · abi_assert.cc · tests/
 │   ├── python/                pybind11 bindings (src/) + the lmflow package + CMakeLists
@@ -286,9 +286,10 @@ async for event in events:
 
 The C ABI is the only stable interface (`lmflow/flow.h`). `flow.hpp` adds header-only C++ RAII
 host wrappers (`lmflow::Graph`, `lmflow::Input`, `lmflow::Poller`) with Rust-compatible method
-names, plus the existing C++ kernel authoring sugar. `flow_platform_log.hpp` bridges engine logs
-to the platform logger (logcat / os_log / HiLog). OpenCV interop is a separate opt-in component
-under `adapters/opencv`, exposed as `<lmflow/opencv.hpp>` and the CMake target `lmflow::opencv`.
+names, plus the existing C++ kernel authoring sugar. `mat.hpp` adds a thin RAII wrapper around
+the Rust-native `Mat` / `LMFlowMat` C ABI for direct buffer access. `flow_platform_log.hpp` bridges
+engine logs to the platform logger (logcat / os_log / HiLog). OpenCV interop is a separate opt-in
+component under `adapters/opencv`, exposed as `<lmflow/opencv.hpp>` and the CMake target `lmflow::opencv`.
 
 Mobile integration examples: [`lmflow/examples/android/hello_world`](lmflow/examples/android/hello_world) (JNI), [`lmflow/examples/ios/hello_world`](lmflow/examples/ios/hello_world) (Swift), [`lmflow/examples/harmonyos/hello_world`](lmflow/examples/harmonyos/hello_world) (NAPI).
 

@@ -717,7 +717,7 @@ fn validate_buffer_descriptor(src: &LMFlowBuffer) -> crate::status::Result<Valid
     })
 }
 
-fn fill_buffer_view(out: *mut LMFlowBuffer, view: BufferView) {
+pub(super) fn fill_buffer_view(out: *mut LMFlowBuffer, view: BufferView) {
     if out.is_null() {
         return;
     }

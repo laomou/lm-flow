@@ -105,6 +105,7 @@ mod invocation;
 pub mod kernel;
 pub mod kernel_api;
 pub mod kernel_runner;
+pub mod mat;
 pub mod metadata;
 pub mod packet;
 pub mod runtime;
@@ -118,6 +119,7 @@ pub use graph::{
 };
 pub use kernel_api::{register_kernel, Kernel, KernelContract, KernelCtx};
 pub use kernel_runner::KernelRunner;
+pub use mat::{Mat, MatElement, MatView, MatViewMut, Roi};
 pub use metadata::{Metadata, MetadataPredicate, MetadataValue};
 pub use packet::{AlignedBytes, BufferData, Builtin, InteropType, Packet};
 pub use status::{Error, Result};

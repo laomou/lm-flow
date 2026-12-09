@@ -60,6 +60,18 @@ _Avoid_: 与 Payload 混用；将所有数据包都称作帧。
 **Packet** 所承载的计算数据，不包括包的 **Timestamp** 和附随元数据。
 _Avoid_: 数据包；将所有载荷都称作缓冲区。
 
+**BUFFER Payload（缓冲区载荷）**：
+由 `LMFlowBuffer` 描述的 N 维 CPU 缓冲区，包含形状、字节步长、dtype 与只读标记；不限定具体图像或张量语义。
+_Avoid_: 将 BUFFER 等同于图片、张量或某一种语言的对象。
+
+**Mat（矩阵）**：
+Rust 原生、以 **BUFFER Payload** 为存储的类型化二维 / HWC 数据视图与所有者，提供克隆、ROI 和写时复制。
+_Avoid_: 引入新的 **Packet** 类型；把 Mat 与 OpenCV `cv::Mat` 或完整张量框架混用。
+
+**Mat View（矩阵视图）**：
+借用 **Mat** 存储的只读或可写窗口，记录自己的形状与步长，不延长底层存储生命周期。
+_Avoid_: 拥有独立存储的副本；在原 Mat 修改或销毁后继续使用视图。
+
 **Empty Packet（空包）**：
 没有 **Payload** 的 **Packet**，可表达 **Timestamp Bound** 等数据流进展信息。
 _Avoid_: 零字节载荷、空字符串；将所有空包都称作结束标记。
