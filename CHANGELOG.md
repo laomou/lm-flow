@@ -40,6 +40,11 @@ to each GitHub Release.
   moved `FeedbackAddKernel`, `BatchSumKernel`, and `StringifyKernel` to test/example
   sources so they no longer appear as general-purpose built-ins.
 
+### Fixed
+
+- **macOS release runner.** Move wheel builds from the retired `macos-14` image to
+  `macos-15` after GitHub retired macOS 14 hosted runners.
+
 ## [0.3.3] — 2026-08-28
 
 ### Changed
