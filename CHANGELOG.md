@@ -10,6 +10,22 @@ to each GitHub Release.
 
 ## [Unreleased]
 
+### Added
+
+- **Bundled image I/O, codec, and geometry kernels.** `ImreadKernel` and
+  `ImwriteKernel` read/write PNG and JPEG through a portable, vendored stb backend;
+  `ImencodeKernel`/`ImdecodeKernel` perform the same conversions in memory;
+  and `ResizeKernel` (nearest), `CropKernel`, and `FlipKernel` operate on U8 grayscale
+  or HWC images represented by Rust `Mat` buffers. All seven are ordinary registered
+  kernels and can be composed inside native Blocks.
+
+### Changed
+
+- **Pruned the default bundled registry to 23 kernels.** Removed the no-op
+  `NormalizeKernel` and the accidental `AbiProbeKernel` runtime registration;
+  moved `FeedbackAddKernel`, `BatchSumKernel`, and `StringifyKernel` to test/example
+  sources so they no longer appear as general-purpose built-ins.
+
 ## [0.3.3] — 2026-08-28
 
 ### Changed

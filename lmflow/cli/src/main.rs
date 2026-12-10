@@ -22,6 +22,13 @@ use serde_yaml::Value as YamlValue;
 
 const FILE_SOURCE: &str = "FileSource";
 const FILE_SINK: &str = "FileSink";
+const INTERNAL_KERNEL_PREFIX: &str = "__lmflow.";
+
+fn is_user_visible_kernel(name: &str) -> bool {
+    // Core execution primitives such as __lmflow.route and __lmflow.block use
+    // this reserved namespace; they are not user-facing registered kernels.
+    !name.starts_with(INTERNAL_KERNEL_PREFIX)
+}
 
 fn usage() -> &'static str {
     "usage: lmflow check-config <graph.yaml> [--json|--dot]\n       lmflow run <graph.yaml> [--json]\n       lmflow kernels [--json]\n       lmflow --help | --version"
@@ -167,6 +174,7 @@ fn list_kernels(args: &[String]) -> ExitCode {
 
     let kernels: Vec<Value> = registered_names()
         .into_iter()
+        .filter(|name| is_user_visible_kernel(name))
         .map(|name| {
             let language = lookup(&name)
                 .map(|registration| registration.language.label().to_string())
@@ -528,6 +536,7 @@ fn summary_json(path: &str, plan: &GraphPlan) -> serde_json::Value {
         "nodes": config.nodes.iter().map(|node| json!({
             "name": node.name,
             "kernel": if node.r#type == "route" { "__lmflow.route" } else { &node.kernel },
+            "builtin": node.r#type == "route" || !is_user_visible_kernel(&node.kernel),
             "type": node.r#type,
             "route": node.route.as_ref().map(|route| json!({
                 "mode": format!("{:?}", route.mode).to_lowercase(),
@@ -620,5 +629,20 @@ fn stats_name(level: StatsLevel) -> &'static str {
         StatsLevel::Off => "off",
         StatsLevel::Basic => "basic",
         StatsLevel::Full => "full",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_user_visible_kernel;
+
+    #[test]
+    fn internal_execution_primitives_are_not_user_kernels() {
+        for name in ["__lmflow.route", "__lmflow.block", "__lmflow.future"] {
+            assert!(!is_user_visible_kernel(name), "{name}");
+        }
+        for name in ["FileSource", "ImreadKernel", "__lmflowx.Custom"] {
+            assert!(is_user_visible_kernel(name), "{name}");
+        }
     }
 }

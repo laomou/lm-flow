@@ -124,18 +124,27 @@ endfunction()
 
 if(LMFLOW_BUILD_KERNELS)
   file(GLOB _lmflow_kernel_sources CONFIGURE_DEPENDS
-       "${LMFLOW_SRC}/cpp/kernels/*.cc")
-  add_library(lmflow_kernels_archive STATIC
-    ${_lmflow_kernel_sources}
-    "${LMFLOW_SRC}/cpp/abi_assert.cc")
+       "${LMFLOW_SRC}/cpp/kernels/*.cc"
+       "${LMFLOW_SRC}/cpp/kernels/cv/*.cc")
+  add_library(lmflow_kernels_archive STATIC ${_lmflow_kernel_sources})
   set_target_properties(lmflow_kernels_archive PROPERTIES
     OUTPUT_NAME lmflow_kernels
     POSITION_INDEPENDENT_CODE ON)
-  target_include_directories(lmflow_kernels_archive PUBLIC
-    "$<BUILD_INTERFACE:${LMFLOW_SRC}/include>"
-    "$<INSTALL_INTERFACE:include>")
+  target_include_directories(lmflow_kernels_archive
+    PUBLIC
+      "$<BUILD_INTERFACE:${LMFLOW_SRC}/include>"
+      "$<INSTALL_INTERFACE:include>"
+    PRIVATE
+      "${LMFLOW_ROOT}/third_party/stb")
   target_link_libraries(lmflow_kernels_archive PUBLIC lmflow_core_static)
   add_dependencies(lmflow_kernels_archive flow_engine)
+
+  # Keep the ABI/macro assertions under compilation without registering
+  # AbiProbeKernel in the default runtime registry.
+  add_library(lmflow_abi_assert OBJECT "${LMFLOW_SRC}/cpp/abi_assert.cc")
+  target_include_directories(lmflow_abi_assert PRIVATE "${LMFLOW_SRC}/include")
+  add_dependencies(lmflow_abi_assert flow_engine)
+  add_dependencies(lmflow_kernels_archive lmflow_abi_assert)
 
   add_library(lmflow_kernels INTERFACE)
   _lmflow_interface_whole_archive(lmflow_kernels lmflow_kernels_archive)

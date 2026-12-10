@@ -28,6 +28,7 @@ output_ports: [out]
     let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["ok"], true);
     assert_eq!(value["nodes"][0]["kernel"], "NotLinkedYet");
+    assert_eq!(value["nodes"][0]["builtin"], false);
     assert_eq!(value["edges"][0]["name"], "in");
     std::fs::remove_file(path).unwrap();
 }
@@ -175,6 +176,8 @@ output_ports: [high, low]
         .output()
         .unwrap();
     let value: serde_json::Value = serde_json::from_slice(&json_output.stdout).unwrap();
+    assert_eq!(value["nodes"][0]["kernel"], "__lmflow.route");
+    assert_eq!(value["nodes"][0]["builtin"], true);
     assert_eq!(
         value["nodes"][0]["route"]["rules"][0]["when"],
         "confidence gte 0.8"

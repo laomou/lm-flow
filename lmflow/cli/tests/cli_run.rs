@@ -74,6 +74,10 @@ fn kernels_json_is_sorted_and_lists_binary_file_kernels() {
     let mut sorted = names.clone();
     sorted.sort_unstable();
     assert_eq!(names, sorted);
+    assert!(
+        names.iter().all(|name| !name.starts_with("__lmflow.")),
+        "internal execution primitives must not be listed as user kernels: {names:?}"
+    );
     for expected in ["FileSink", "FileSource"] {
         let kernel = kernels
             .iter()
