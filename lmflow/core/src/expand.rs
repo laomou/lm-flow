@@ -20,7 +20,16 @@ use crate::status::{Error, Result};
 /// (b) 去重 / 断环:先塞进 visited,避免被 include 回环重复读)。只取被引文件的
 /// `subgraphs`;其 nodes / executors / ports 忽略(include 是子图库,不是子图本身)。
 /// 子图重名(跨不同文件)→ 报错;同一文件被引多次(菱形 include)→ 去重,不报错。
-pub(crate) fn resolve_includes(mut cfg: GraphConfig, main_path: &Path) -> Result<GraphConfig> {
+/// Include resolution with the same per-document transform seam as
+/// [`crate::config::GraphConfig::from_yaml_file_with_transform`].
+pub(crate) fn resolve_includes_with_transform<F>(
+    mut cfg: GraphConfig,
+    main_path: &Path,
+    mut transform: F,
+) -> Result<GraphConfig>
+where
+    F: FnMut(&Path, String) -> Result<String>,
+{
     let mut visited: BTreeSet<PathBuf> = BTreeSet::new();
     if let Ok(canon) = main_path.canonicalize() {
         visited.insert(canon);
@@ -28,18 +37,22 @@ pub(crate) fn resolve_includes(mut cfg: GraphConfig, main_path: &Path) -> Result
     let base = main_path.parent().unwrap_or_else(|| Path::new("."));
     let includes = std::mem::take(&mut cfg.include);
     for inc in &includes {
-        merge_include(&mut cfg.subgraphs, inc, base, &mut visited)?;
+        merge_include(&mut cfg.subgraphs, inc, base, &mut visited, &mut transform)?;
     }
     Ok(cfg)
 }
 
 /// 读一个被 include 的文件,递归处理它自己的 include,把它的 `subgraphs` 并进 `dst`。
-fn merge_include(
+fn merge_include<F>(
     dst: &mut BTreeMap<String, SubgraphConfig>,
     rel: &str,
     base: &Path,
     visited: &mut BTreeSet<PathBuf>,
-) -> Result<()> {
+    transform: &mut F,
+) -> Result<()>
+where
+    F: FnMut(&Path, String) -> Result<String>,
+{
     let path = base.join(rel);
     let canon = path
         .canonicalize()
@@ -50,13 +63,15 @@ fn merge_include(
     }
     let text = std::fs::read_to_string(&canon)
         .map_err(|e| Error::InvalidArg(format!("include `{rel}`: {e}")))?;
+    let text = transform(&canon, text)
+        .map_err(|error| error.context(format!("include file `{}`", canon.display())))?;
     let inc_cfg = GraphConfig::parse(&text)
         .map_err(|error| error.context(format!("include file `{}`", canon.display())))?;
 
     // 被引文件自己的 include:相对它所在目录再解析。
     let inc_base = canon.parent().unwrap_or_else(|| Path::new("."));
     for sub in &inc_cfg.include {
-        merge_include(dst, sub, inc_base, visited)?;
+        merge_include(dst, sub, inc_base, visited, transform)?;
     }
 
     for (name, sg) in inc_cfg.subgraphs {

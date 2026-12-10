@@ -199,9 +199,9 @@ registered kernels:
 
 ```bash
 cargo run --manifest-path lmflow/cli/Cargo.toml --bin lmflow -- \
-  check-config graph.yaml [--json|--dot]
+  check-config graph.yaml [--json|--dot] [-- <key=value>...]
 cargo run --manifest-path lmflow/cli/Cargo.toml --bin lmflow -- \
-  run graph.yaml [--json]
+  run graph.yaml [--json] [-- <key=value>...]
 cargo run --manifest-path lmflow/cli/Cargo.toml --bin lmflow -- \
   kernels --json
 cargo run --manifest-path lmflow/cli/Cargo.toml --bin lmflow -- --help
@@ -217,6 +217,22 @@ or starting worker threads. `run` performs the same graph build, starts all
 executors, waits for completion, and exits nonzero on configuration or runtime
 failures. `kernels --json` emits deterministic, sorted JSON with each kernel's
 implementation language.
+
+Both `check-config` and `run` accept task parameters after `--`. YAML scalar values may
+reference `${key}`, including inside flow sequences such as `input_ports: [${port}]`:
+
+```bash
+lmflow run task.yaml -- input=numbers.txt output=doubled.txt factor=2
+lmflow check-config task.yaml --json -- input=numbers.txt output=doubled.txt factor=2
+```
+
+A whole-value placeholder preserves the parameter's parsed scalar type (`factor=2`
+becomes an integer); embedded placeholders insert raw text (`output-${name}.txt`).
+Parameter values are parsed independently as scalars and inserted only after the
+document is parsed, so they cannot change YAML structure. Missing placeholders,
+duplicate keys, invalid keys, unused parameters, and placeholders in mapping keys are errors.
+Substitution also applies to recursively included YAML files and happens before
+relative `options.path` resolution.
 
 `run` includes two CLI-only Rust kernels for minimal file pipelines:
 
