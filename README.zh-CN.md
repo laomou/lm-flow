@@ -198,9 +198,9 @@ output_ports: ["out"]
 
 ```bash
 cargo run --manifest-path lmflow/cli/Cargo.toml --bin lmflow -- \
-  check-config graph.yaml [--json|--dot]
+  check-config graph.yaml [--json|--dot] [-- <key=value>...]
 cargo run --manifest-path lmflow/cli/Cargo.toml --bin lmflow -- \
-  run graph.yaml [--json]
+  run graph.yaml [--json] [-- <key=value>...]
 cargo run --manifest-path lmflow/cli/Cargo.toml --bin lmflow -- \
   kernels --json
 cargo run --manifest-path lmflow/cli/Cargo.toml --bin lmflow -- --help
@@ -214,6 +214,20 @@ CLI 专用依赖或 C++ 链接钩子。
 执行器引用，但不会加载算子或启动工作线程。`run` 会完成同样的建图过程，启动全部
 执行器并等待结束；配置错误或运行失败时返回非零状态。`kernels --json` 输出确定性的
 排序 JSON，并标明每个算子的实现语言。
+
+`check-config` 和 `run` 都支持在 `--` 后传入任务参数。YAML 标量可以引用 `${key}`，
+包括 `input_ports: [${port}]` 这类流式序列：
+
+```bash
+lmflow run task.yaml -- input=numbers.txt output=doubled.txt factor=2
+lmflow check-config task.yaml --json -- input=numbers.txt output=doubled.txt factor=2
+```
+
+整值占位符保留参数解析后的标量类型（`factor=2` 会变成整数）；嵌入占位符则插入原始
+文本（如 `output-${name}.txt`）。参数值会单独解析为标量，并在文档解析完成后插入，
+因此不能改变 YAML 结构。占位符缺失、键重复、键非法、参数未使用，以及在映射键中使用
+占位符都会报错。替换也会应用于递归 include 的
+YAML 文件，并且发生在相对 `options.path` 解析之前。
 
 `run` 内置两个仅属于 CLI 的 Rust 算子，便于构建最小文件流水线：
 

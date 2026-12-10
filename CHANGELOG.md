@@ -17,6 +17,11 @@ to each GitHub Release.
 
 ### Added
 
+- **CLI task parameters.** `lmflow check-config` and `lmflow run` accept `-- key=value`
+  arguments and substitute `${key}` in YAML scalar values before graph validation. Whole-value
+  placeholders preserve scalar types, embedded placeholders insert text, and substitution covers
+  included files and flow sequences.
+
 - **Bundled image I/O, codec, and geometry kernels.** `ImreadKernel` and
   `ImwriteKernel` read/write PNG and JPEG through a portable, vendored stb backend;
   `ImencodeKernel`/`ImdecodeKernel` perform the same conversions in memory;

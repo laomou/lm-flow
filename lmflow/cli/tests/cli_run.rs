@@ -50,6 +50,8 @@ fn help_and_version_are_available() {
     assert!(help.contains("check-config"), "{help}");
     assert!(help.contains("run <graph.yaml>"), "{help}");
     assert!(help.contains("kernels [--json]"), "{help}");
+    assert!(help.contains("-- <key=value>..."), "{help}");
+    assert!(help.contains("${key}"), "{help}");
 
     let version = lmflow().arg("--version").output().unwrap();
     assert!(version.status.success(), "{version:?}");
@@ -123,6 +125,194 @@ nodes:
         fs::read_to_string(dir.path().join("output.txt")).unwrap(),
         "1\n2\n3\n"
     );
+}
+
+#[test]
+fn run_substitutes_task_parameters_and_preserves_scalar_types() {
+    let dir = TestDir::new();
+    dir.write("input data.txt", "1\n2\n3\n");
+    let task = dir.write(
+        "task.yaml",
+        r#"
+max_queue_size: ${queue}
+nodes:
+  - name: source
+    kernel: FileSource
+    output_ports: [out]
+    options: { path: "${input}" }
+  - name: sink
+    kernel: FileSink
+    input_ports: [out]
+    options: { path: "output-${name}.txt" }
+"#,
+    );
+
+    let output = lmflow()
+        .args(["run"])
+        .arg(&task)
+        .args([
+            "--json",
+            "--",
+            "input=input data.txt",
+            "queue=7",
+            "name=result",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let value = json_stdout(&output);
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["counters"]["FileSource.records"], 3);
+    assert_eq!(value["counters"]["FileSink.records"], 3);
+    assert_eq!(
+        fs::read_to_string(dir.path().join("output-result.txt")).unwrap(),
+        "1\n2\n3\n"
+    );
+}
+
+#[test]
+fn run_reports_missing_task_parameter() {
+    let dir = TestDir::new();
+    let task = dir.write(
+        "task.yaml",
+        r#"
+nodes:
+  - name: source
+    kernel: FileSource
+    output_ports: [out]
+    options: { path: "${input}" }
+"#,
+    );
+    let output = lmflow()
+        .args(["run"])
+        .arg(&task)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let value = json_stdout(&output);
+    assert_eq!(value["ok"], false);
+    assert!(value["diagnostics"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("missing task parameter `input`"));
+}
+
+#[test]
+fn run_reports_unused_task_parameter() {
+    let dir = TestDir::new();
+    let task = dir.write("task.yaml", "nodes: []\n");
+    let output = lmflow()
+        .args(["run"])
+        .arg(&task)
+        .args(["--json", "--", "unused=1"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let value = json_stdout(&output);
+    assert_eq!(value["ok"], false);
+    assert!(value["diagnostics"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("unused task parameter(s): unused"));
+}
+
+#[test]
+fn run_rejects_duplicate_task_parameters() {
+    let dir = TestDir::new();
+    let task = dir.write("task.yaml", "nodes: []\n");
+    let output = lmflow()
+        .args(["run"])
+        .arg(&task)
+        .args(["--", "input=a", "input=b"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8(output.stderr)
+        .unwrap()
+        .contains("duplicate task parameter `input`"));
+}
+
+#[test]
+fn run_rejects_invalid_task_parameter_keys() {
+    let dir = TestDir::new();
+    let task = dir.write("task.yaml", "nodes: []\n");
+    let output = lmflow()
+        .args(["run"])
+        .arg(&task)
+        .args(["--", "1bad=value"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8(output.stderr)
+        .unwrap()
+        .contains("invalid task parameter key `1bad`"));
+}
+
+#[test]
+fn run_substitutes_parameters_in_included_subgraphs() {
+    let dir = TestDir::new();
+    dir.write("input.txt", "4\n5\n");
+    dir.write(
+        "subgraphs.yaml",
+        r#"
+subgraphs:
+  Read:
+    input_ports: []
+    output_ports: [out]
+    nodes:
+      - name: source
+        kernel: FileSource
+        output_ports: [out]
+        options: { path: "${input}" }
+"#,
+    );
+    let task = dir.write(
+        "task.yaml",
+        r#"
+include: [subgraphs.yaml]
+nodes:
+  - name: read
+    type: Read
+    output_ports: [out]
+  - name: sink
+    kernel: FileSink
+    input_ports: [out]
+    options: { path: "${output}" }
+"#,
+    );
+
+    let output = lmflow()
+        .args(["run"])
+        .arg(&task)
+        .args(["--json", "--", "input=input.txt", "output=included.txt"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let value = json_stdout(&output);
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["counters"]["FileSource.records"], 2);
+    assert_eq!(value["counters"]["FileSink.records"], 2);
+    assert_eq!(
+        fs::read_to_string(dir.path().join("included.txt")).unwrap(),
+        "4\n5\n"
+    );
+}
+
+#[test]
+fn task_separator_keeps_help_flags_out_of_lmflow_options() {
+    let dir = TestDir::new();
+    let task = dir.write("task.yaml", "nodes: []\n");
+    let output = lmflow()
+        .args(["run"])
+        .arg(&task)
+        .args(["--", "--help"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8(output.stderr)
+        .unwrap()
+        .contains("must use key=value"));
 }
 
 #[test]

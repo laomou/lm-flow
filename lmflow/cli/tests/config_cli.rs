@@ -34,6 +34,105 @@ output_ports: [out]
 }
 
 #[test]
+fn json_substitutes_task_parameters_before_validation() {
+    let path = write_config(
+        r#"
+max_queue_size: ${queue}
+nodes:
+  - name: "node-${name}"
+    kernel: NotLinkedYet
+    input_ports: [in]
+    output_ports: [out]
+input_ports: [in]
+output_ports: [out]
+"#,
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_lmflow"))
+        .args([
+            "check-config",
+            path.to_str().unwrap(),
+            "--json",
+            "--",
+            "queue=7",
+            "name=demo",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["nodes"][0]["name"], "node-demo");
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn json_substitutes_task_parameters_in_flow_sequences() {
+    let path = write_config(
+        r#"
+input_ports: [${source}]
+output_ports: [${sink}]
+nodes:
+  - name: sink
+    kernel: NotLinkedYet
+    input_ports: [${source}]
+    output_ports: [${sink}]
+"#,
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_lmflow"))
+        .args([
+            "check-config",
+            path.to_str().unwrap(),
+            "--json",
+            "--",
+            "source=in",
+            "sink=out",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["graph_inputs"], serde_json::json!(["in"]));
+    assert_eq!(value["graph_outputs"], serde_json::json!(["out"]));
+    assert_eq!(value["nodes"][0]["inputs"], serde_json::json!(["in"]));
+    assert_eq!(value["nodes"][0]["outputs"], serde_json::json!(["out"]));
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn task_parameter_values_cannot_inject_yaml_structure() {
+    let path = write_config(
+        r#"
+input_ports: ["${source}"]
+output_ports: [out]
+nodes:
+  - name: sink
+    kernel: NotLinkedYet
+    input_ports: ["${source}"]
+    output_ports: [out]
+"#,
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_lmflow"))
+        .args([
+            "check-config",
+            path.to_str().unwrap(),
+            "--json",
+            "--",
+            "source=[injected]",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["graph_inputs"], serde_json::json!(["[injected]"]));
+    assert_eq!(
+        value["nodes"][0]["inputs"],
+        serde_json::json!(["[injected]"])
+    );
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn json_failure_is_machine_readable() {
     let path = write_config(
         r#"

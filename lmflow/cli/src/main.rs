@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::ffi::CStr;
 use std::fs::File;
@@ -31,15 +31,15 @@ fn is_user_visible_kernel(name: &str) -> bool {
 }
 
 fn usage() -> &'static str {
-    "usage: lmflow check-config <graph.yaml> [--json|--dot]\n       lmflow run <graph.yaml> [--json]\n       lmflow kernels [--json]\n       lmflow --help | --version"
+    "usage: lmflow check-config <graph.yaml> [--json|--dot] [-- <key=value>...]\n       lmflow run <graph.yaml> [--json] [-- <key=value>...]\n       lmflow kernels [--json]\n       lmflow --help | --version"
 }
 
 fn help() -> &'static str {
     "lmflow - dataflow graph command-line interface\n\n\
      Commands:\n  \
-       check-config <graph.yaml> [--json|--dot]\n      \
+       check-config <graph.yaml> [--json|--dot] [-- <key=value>...]\n      \
            Parse, expand, and validate a graph without loading kernels or starting threads.\n  \
-       run <graph.yaml> [--json]\n      \
+       run <graph.yaml> [--json] [-- <key=value>...]\n      \
            Build and run a self-contained graph. FileSource/FileSink read and write I64 lines.\n  \
        kernels [--json]\n      \
            List registered kernels and their implementation language.\n\n\
@@ -47,7 +47,14 @@ fn help() -> &'static str {
        -h, --help       Show this help\n  \
        -V, --version    Show the version\n  \
        --json           Emit machine-readable JSON on stdout\n  \
-       --dot            Emit Graphviz DOT (check-config only)\n\n\
+       --dot            Emit Graphviz DOT (check-config only)
+\n  \
+       --               Separate LMFlow options from task key=value parameters
+\n  \
+      Task parameters:\n  \
+        YAML scalars may reference ${key}. A whole-value placeholder preserves the\n  \
+        YAML scalar type of the parameter value; embedded placeholders insert raw text.\n  \
+        Missing placeholders, duplicate keys, and unused parameters are errors.\n\n\
      Exit codes: 0 success, 1 configuration/runtime failure, 2 usage error, 130 interrupted."
 }
 
@@ -61,7 +68,11 @@ fn main() -> ExitCode {
         println!("lmflow {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
-    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+    let option_args = &args[..args
+        .iter()
+        .position(|arg| arg == "--")
+        .unwrap_or(args.len())];
+    if option_args.iter().any(|arg| arg == "--help" || arg == "-h") {
         print!("{}", help());
         return ExitCode::SUCCESS;
     }
@@ -78,29 +89,253 @@ fn main() -> ExitCode {
 }
 
 #[derive(Debug)]
-struct UsageError;
+struct GraphArgs {
+    path: String,
+    json_output: bool,
+    dot_output: bool,
+    params: BTreeMap<String, String>,
+}
+
+#[derive(Debug)]
+struct UsageError(String);
+
+impl std::fmt::Display for UsageError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+fn is_valid_parameter_key(key: &str) -> bool {
+    let mut chars = key.chars();
+    matches!(chars.next(), Some(ch) if ch.is_ascii_alphabetic() || ch == '_')
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
 
 fn parse_graph_args(
     args: &[String],
     allow_dot: bool,
-) -> std::result::Result<(String, bool, bool), UsageError> {
+) -> std::result::Result<GraphArgs, UsageError> {
+    let separator = args.iter().position(|arg| arg == "--");
+    let (options, task_args) = match separator {
+        Some(index) => (&args[..index], &args[index + 1..]),
+        None => (args, &[][..]),
+    };
     let mut path = None;
     let mut json_output = false;
     let mut dot_output = false;
-    for arg in args {
+    for arg in options {
         match arg.as_str() {
             "--json" => json_output = true,
             "--dot" if allow_dot => dot_output = true,
-            _ if arg.starts_with('-') => return Err(UsageError),
+            _ if arg.starts_with('-') => {
+                return Err(UsageError(format!("unexpected option `{arg}`")));
+            }
             _ if path.is_none() => path = Some(arg.clone()),
-            _ => return Err(UsageError),
+            _ => return Err(UsageError(format!("unexpected argument `{arg}`"))),
         }
     }
-    let path = path.ok_or(UsageError)?;
+    let path = path.ok_or_else(|| UsageError("missing <graph.yaml>".into()))?;
     if json_output && dot_output {
-        return Err(UsageError);
+        return Err(UsageError("--json and --dot are mutually exclusive".into()));
     }
-    Ok((path, json_output, dot_output))
+
+    let mut params = BTreeMap::new();
+    for arg in task_args {
+        let (key, value) = arg
+            .split_once('=')
+            .ok_or_else(|| UsageError(format!("task parameter `{arg}` must use key=value")))?;
+        if !is_valid_parameter_key(key) {
+            return Err(UsageError(format!("invalid task parameter key `{key}`")));
+        }
+        if params.insert(key.to_string(), value.to_string()).is_some() {
+            return Err(UsageError(format!("duplicate task parameter `{key}`")));
+        }
+    }
+    Ok(GraphArgs {
+        path,
+        json_output,
+        dot_output,
+        params,
+    })
+}
+
+struct ParameterSubstituter<'a> {
+    params: &'a BTreeMap<String, String>,
+    used: BTreeSet<String>,
+}
+
+impl<'a> ParameterSubstituter<'a> {
+    fn new(params: &'a BTreeMap<String, String>) -> Self {
+        Self {
+            params,
+            used: BTreeSet::new(),
+        }
+    }
+
+    fn substitute_document(&mut self, text: &str) -> Result<String> {
+        // Mask placeholders before parsing so forms such as [${port}] remain valid
+        // YAML. Parameter values are inserted only after parsing, never interpolated into source.
+        let (masked, prefix, keys) = mask_placeholders(text)?;
+        let mut document: YamlValue = serde_yaml::from_str(&masked)
+            .map_err(|error| Error::InvalidArg(format!("YAML parse failed: {error}")))?;
+        self.substitute_value(&mut document, &prefix, &keys)?;
+        serde_yaml::to_string(&document).map_err(|error| {
+            Error::InvalidArg(format!("failed to serialize substituted YAML: {error}"))
+        })
+    }
+
+    fn substitute_value(
+        &mut self,
+        value: &mut YamlValue,
+        prefix: &str,
+        keys: &[String],
+    ) -> Result<()> {
+        match value {
+            YamlValue::String(text) => {
+                if let Some(index) = whole_placeholder_index(text, prefix, keys) {
+                    let raw = self.parameter(&keys[index])?;
+                    *value = parse_parameter_value(raw);
+                } else {
+                    *text = self.substitute_string(text, prefix, keys)?;
+                }
+            }
+            YamlValue::Sequence(items) => {
+                for item in items {
+                    self.substitute_value(item, prefix, keys)?;
+                }
+            }
+            YamlValue::Mapping(map) => {
+                for (key, item) in map {
+                    if matches!(key, YamlValue::String(text) if text.contains(prefix)) {
+                        return Err(Error::InvalidArg(
+                            "task parameter placeholders are only supported in scalar values, not mapping keys".into(),
+                        ));
+                    }
+                    self.substitute_value(item, prefix, keys)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn parameter(&mut self, key: &str) -> Result<&'a str> {
+        let value = self
+            .params
+            .get(key)
+            .ok_or_else(|| Error::InvalidArg(format!("missing task parameter `{key}`")))?;
+        self.used.insert(key.to_string());
+        Ok(value)
+    }
+
+    fn substitute_string(&mut self, text: &str, prefix: &str, keys: &[String]) -> Result<String> {
+        let mut output = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(start) = rest.find(prefix) {
+            output.push_str(&rest[..start]);
+            let after = &rest[start..];
+            let end = prefix.len()
+                + after[prefix.len()..].find("__").ok_or_else(|| {
+                    Error::InvalidArg("internal task parameter placeholder is malformed".into())
+                })?;
+            let index = parse_placeholder_index(&after[prefix.len()..end], keys.len())?;
+            output.push_str(self.parameter(&keys[index])?);
+            rest = &after[end + 2..];
+        }
+        output.push_str(rest);
+        Ok(output)
+    }
+
+    fn ensure_all_used(&self) -> Result<()> {
+        let unused: Vec<_> = self
+            .params
+            .keys()
+            .filter(|key| !self.used.contains(*key))
+            .cloned()
+            .collect();
+        if unused.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::InvalidArg(format!(
+                "unused task parameter(s): {}",
+                unused.join(", ")
+            )))
+        }
+    }
+}
+
+fn mask_placeholders(text: &str) -> Result<(String, String, Vec<String>)> {
+    let mut prefix = "__LMFLOW_TASK_PARAM_".to_string();
+    while text.contains(&prefix) {
+        prefix.push('_');
+    }
+    let mut masked = String::with_capacity(text.len());
+    let mut keys = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("${") {
+        masked.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let end = after
+            .find('}')
+            .ok_or_else(|| Error::InvalidArg("unterminated `${...}` placeholder".into()))?;
+        let key = &after[..end];
+        if !is_valid_parameter_key(key) {
+            return Err(Error::InvalidArg(format!(
+                "invalid task parameter placeholder `${{{key}}}`"
+            )));
+        }
+        masked.push_str(&format!("{prefix}{}__", keys.len()));
+        keys.push(key.to_string());
+        rest = &after[end + 1..];
+    }
+    masked.push_str(rest);
+    Ok((masked, prefix, keys))
+}
+
+fn whole_placeholder_index(text: &str, prefix: &str, keys: &[String]) -> Option<usize> {
+    let inner = text.strip_prefix(prefix)?.strip_suffix("__")?;
+    parse_placeholder_index(inner, keys.len()).ok()
+}
+
+fn parse_placeholder_index(text: &str, key_count: usize) -> Result<usize> {
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(Error::InvalidArg(
+            "internal task parameter placeholder is malformed".into(),
+        ));
+    }
+    let index = text.parse::<usize>().map_err(|_| {
+        Error::InvalidArg("internal task parameter placeholder is malformed".into())
+    })?;
+    if index >= key_count {
+        return Err(Error::InvalidArg(
+            "internal task parameter placeholder is malformed".into(),
+        ));
+    }
+    Ok(index)
+}
+
+fn parse_parameter_value(raw: &str) -> YamlValue {
+    if raw.is_empty() {
+        return YamlValue::String(String::new());
+    }
+    if let Ok(value) = serde_yaml::from_str::<YamlValue>(raw) {
+        if !matches!(&value, YamlValue::Sequence(_) | YamlValue::Mapping(_)) {
+            return value;
+        }
+    }
+    YamlValue::String(raw.to_string())
+}
+
+fn load_graph_config(path: &str, params: &BTreeMap<String, String>) -> Result<GraphConfig> {
+    let mut substituter = ParameterSubstituter::new(params);
+    let config = GraphConfig::from_yaml_file_with_transform(path, |_, text| {
+        if !text.contains("${") && params.is_empty() {
+            return Ok(text);
+        }
+        substituter.substitute_document(&text)
+    })?;
+    substituter.ensure_all_used()?;
+    Ok(config)
 }
 
 fn error_json(path: Option<&str>, error: &Error) -> Value {
@@ -132,15 +367,22 @@ fn report_error(
 }
 
 fn check_config(args: &[String]) -> ExitCode {
-    let (path, json_output, dot_output) = match parse_graph_args(args, true) {
+    let parsed = match parse_graph_args(args, true) {
         Ok(parsed) => parsed,
-        Err(UsageError) => {
+        Err(error) => {
             eprintln!("{}", usage());
+            eprintln!("lmflow: {error}");
             return ExitCode::from(2);
         }
     };
+    let GraphArgs {
+        path,
+        json_output,
+        dot_output,
+        params,
+    } = parsed;
 
-    let plan = match GraphConfig::from_yaml_file(&path).and_then(GraphPlan::build) {
+    let plan = match load_graph_config(&path, &params).and_then(GraphPlan::build) {
         Ok(plan) => plan,
         Err(error) => {
             return report_error("check-config", Some(&path), json_output, &error, 1);
@@ -203,17 +445,18 @@ fn list_kernels(args: &[String]) -> ExitCode {
 }
 
 fn run_graph_command(args: &[String]) -> ExitCode {
-    let (path, json_output, _) = match parse_graph_args(args, false) {
+    let parsed = match parse_graph_args(args, false) {
         Ok(parsed) => parsed,
-        Err(UsageError) => {
+        Err(error) => {
             eprintln!("{}", usage());
+            eprintln!("lmflow: {error}");
             return ExitCode::from(2);
         }
     };
-    run_graph(&path, json_output)
+    run_graph(&parsed.path, parsed.json_output, &parsed.params)
 }
 
-fn run_graph(path: &str, json_output: bool) -> ExitCode {
+fn run_graph(path: &str, json_output: bool, params: &BTreeMap<String, String>) -> ExitCode {
     install_log_sink();
     if let Err(error) = register_file_kernels() {
         return report_error("run", Some(path), json_output, &error, 1);
@@ -228,7 +471,7 @@ fn run_graph(path: &str, json_output: bool) -> ExitCode {
     }
 
     let started = Instant::now();
-    let mut config = match GraphConfig::from_yaml_file(path) {
+    let mut config = match load_graph_config(path, params) {
         Ok(config) => config,
         Err(error) => return report_error("run", Some(path), json_output, &error, 1),
     };

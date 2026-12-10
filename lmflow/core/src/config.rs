@@ -408,10 +408,29 @@ impl GraphConfig {
     /// 从 YAML 文件建图配置:读文件 → 按本文件目录递归解析 + 合并 `include` 的子图
     /// → 展开子图 → 校验。返回展平的配置。
     pub fn from_yaml_file(path: &str) -> Result<Self> {
+        Self::from_yaml_file_with_transform(path, |_, text| Ok(text))
+    }
+
+    /// File equivalent of [`Self::from_yaml_file`] with a caller-supplied transform for
+    /// every YAML document, including recursively included files.
+    ///
+    /// The transform runs after reading and before parsing. It is a generic loading
+    /// seam: the core does not know about CLI parameters or any particular placeholder
+    /// syntax. Errors are annotated with the file that produced them.
+    pub fn from_yaml_file_with_transform<F>(path: &str, mut transform: F) -> Result<Self>
+    where
+        F: FnMut(&std::path::Path, String) -> Result<String>,
+    {
         let text = std::fs::read_to_string(path)
             .map_err(|e| Error::InvalidArg(format!("failed to read `{path}`: {e}")))?;
+        let text = transform(std::path::Path::new(path), text)
+            .map_err(|error| error.context(format!("file `{path}`")))?;
         let cfg = Self::parse(&text).map_err(|error| error.context(format!("file `{path}`")))?;
-        let merged = crate::expand::resolve_includes(cfg, std::path::Path::new(path))?;
+        let merged = crate::expand::resolve_includes_with_transform(
+            cfg,
+            std::path::Path::new(path),
+            transform,
+        )?;
         let flat = crate::expand::expand(merged)?;
         flat.check_supported()?;
         Ok(flat)
