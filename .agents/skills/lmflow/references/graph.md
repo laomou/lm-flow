@@ -36,7 +36,7 @@ Top-level `input_ports` and `output_ports` are for host-driven graphs. The CLI
 | `output_ports` | Graph-level outputs for host-driven graphs. |
 | `max_queue_size` | Soft queue-depth watermark for graph inputs and internal edges (default 100); warns but does not block producers. |
 | `max_queued_packets` | Global in-flight packet budget applied at graph inputs; default `0` means unlimited. |
-| `watchdog_ms` | Watchdog timeout; `0` disables it. |
+| `watchdog_ms` | Slow kernel-callback warning threshold; logs a warning after a callback exceeds it and does not interrupt the callback. `0` disables it. |
 | `buffer_pool_max_bytes` | Buffer allocation pool limit in bytes; `0` disables the pool. |
 | `stats` | `off`, `basic`, or `full`. |
 | `stats_timing` | Enable timing statistics. |
