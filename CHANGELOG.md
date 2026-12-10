@@ -45,6 +45,10 @@ to each GitHub Release.
 - **macOS release runner.** Move wheel builds from the retired `macos-14` image to
   `macos-15` after GitHub retired macOS 14 hosted runners.
 
+- **macOS CLI kernel registration.** Link the bundled C++ kernel archive with Cargo’s
+  canonical `+whole-archive` modifier so `lmflow kernels --json` includes all built-in
+  kernels in native SDK archives.
+
 ## [0.3.3] — 2026-08-28
 
 ### Changed
