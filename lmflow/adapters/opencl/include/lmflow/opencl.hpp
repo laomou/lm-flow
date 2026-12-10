@@ -47,6 +47,7 @@
 #endif
 
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -72,6 +73,17 @@ inline size_t DtypeSize(int32_t dtype) {
   }
   return size;
 }
+
+namespace detail {
+
+inline size_t CheckedMultiply(size_t lhs, size_t rhs, const char* what) {
+  if (rhs != 0 && lhs > std::numeric_limits<size_t>::max() / rhs) {
+    throw std::overflow_error(std::string("flow/ocl: ") + what + " overflows size_t");
+  }
+  return lhs * rhs;
+}
+
+}  // namespace detail
 
 inline void Check(cl_int status, const char* what) {
   if (status != CL_SUCCESS) {
@@ -358,11 +370,14 @@ class Image {
     if (ndim <= 0 || ndim > kMaxNdim) {
       throw std::invalid_argument("flow/ocl: Image ndim must be within [1, 4]");
     }
+    if (shape == nullptr) throw std::invalid_argument("flow/ocl: Image shape must not be null");
     size_t count = 1;
     for (int i = 0; i < ndim; ++i) {
       if (shape[i] <= 0) throw std::invalid_argument("flow/ocl: Image shape must be positive");
-      count *= static_cast<size_t>(shape[i]);
+      count = detail::CheckedMultiply(count, static_cast<size_t>(shape[i]),
+                                      "Image element count");
     }
+    const size_t bytes = detail::CheckedMultiply(count, DtypeSize(dtype), "Image byte size");
     cl_mem_flags effective = flags;
     const bool caller_chose_host_ptr =
         (flags & (CL_MEM_ALLOC_HOST_PTR | CL_MEM_USE_HOST_PTR)) != 0;
@@ -375,7 +390,6 @@ class Image {
     // host_mapped 标志按匹配严格一致(统一内存才有,不能与普通 buffer 混池),ready_ 为 null
     // 等待新生产者。队列是 in-order 的,新生产者的入队必然排在旧消费者命令之后,故复用时
     // 旧命令必然已经(或将要按序)完成 —— 这正是阶段 0 注释里「归还晚于同步点」的前提。
-    const size_t bytes = count * DtypeSize(dtype);
     Context::ImageSlot slot;
     bool from_pool = false;
     {
@@ -431,10 +445,15 @@ class Image {
 
   size_t element_count() const {
     size_t count = 1;
-    for (int i = 0; i < ndim_; ++i) count *= static_cast<size_t>(shape_[i]);
+    for (int i = 0; i < ndim_; ++i) {
+      count = detail::CheckedMultiply(count, static_cast<size_t>(shape_[i]),
+                                      "Image element count");
+    }
     return count;
   }
-  size_t byte_size() const { return element_count() * DtypeSize(dtype_); }
+  size_t byte_size() const {
+    return detail::CheckedMultiply(element_count(), DtypeSize(dtype_), "Image byte size");
+  }
 
   /// 记录本 Image 的生产者同步点(接管一次引用)。
   void SetReady(cl_event event) {

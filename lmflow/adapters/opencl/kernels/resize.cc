@@ -85,6 +85,10 @@ class OclResizeKernel : public lmflow::Kernel {
     if (out_h_ <= 0 || out_w_ <= 0) {
       return cc.Fail("OclResize needs positive out_h / out_w");
     }
+    if (out_h_ > std::numeric_limits<int32_t>::max() ||
+        out_w_ > std::numeric_limits<int32_t>::max()) {
+      return cc.Fail("OclResize dimensions must not exceed INT32_MAX");
+    }
     return lmflow::Status::Ok();
   }
 
@@ -100,11 +104,19 @@ class OclResizeKernel : public lmflow::Kernel {
       return cc.Fail("OclResize expects a 2D [H,W] or 3D [H,W,C] image");
     }
 
-    const int in_h = static_cast<int>(image->shape(0));
-    const int in_w = static_cast<int>(image->shape(1));
-    const int channels = ndim == 3 ? static_cast<int>(image->shape(2)) : 1;
-    const int out_h = static_cast<int>(out_h_);
-    const int out_w = static_cast<int>(out_w_);
+    const int64_t in_h_64 = image->shape(0);
+    const int64_t in_w_64 = image->shape(1);
+    const int64_t channels_64 = ndim == 3 ? image->shape(2) : 1;
+    constexpr int64_t kMaxDimension = std::numeric_limits<int32_t>::max();
+    if (in_h_64 <= 0 || in_w_64 <= 0 || channels_64 <= 0 || in_h_64 > kMaxDimension ||
+        in_w_64 > kMaxDimension || channels_64 > kMaxDimension) {
+      return cc.Fail("OclResize input dimensions must be within [1, INT32_MAX]");
+    }
+    const int in_h = static_cast<int32_t>(in_h_64);
+    const int in_w = static_cast<int32_t>(in_w_64);
+    const int channels = static_cast<int32_t>(channels_64);
+    const int out_h = static_cast<int32_t>(out_h_);
+    const int out_w = static_cast<int32_t>(out_w_);
 
     int64_t out_shape[3] = {out_h, out_w, channels};
     const float scale_y = static_cast<float>(in_h) / static_cast<float>(out_h);

@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -117,6 +118,28 @@ LMFLOW_REGISTER_KERNEL_AS(CpuOnlyKernel, "CpuOnly")
 
 int main() {
   // 没有可用设备时干净跳过,而不是让 CI 红 —— adapter 是可选件。
+  // Allocation must reject both element-count and byte-count overflow before touching Vulkan.
+  {
+    const int64_t element_overflow_shape[] = {std::numeric_limits<int64_t>::max(), 3};
+    bool rejected = false;
+    try {
+      (void)lmflow::vk::Image::Allocate(nullptr, LMFLOW_DTYPE_F32, 2, element_overflow_shape);
+    } catch (const std::overflow_error&) {
+      rejected = true;
+    }
+    CHECK(rejected);
+
+    const int64_t byte_overflow_shape[] = {
+        static_cast<int64_t>(std::numeric_limits<size_t>::max() / sizeof(double) + 1)};
+    rejected = false;
+    try {
+      (void)lmflow::vk::Image::Allocate(nullptr, LMFLOW_DTYPE_F64, 1, byte_overflow_shape);
+    } catch (const std::overflow_error&) {
+      rejected = true;
+    }
+    CHECK(rejected);
+  }
+
   try {
     lmflow::vk::Context::Shared();
   } catch (const std::exception& thrown) {

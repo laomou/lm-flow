@@ -27,6 +27,7 @@
 //
 // 限制:F32、2 维 [H,W] 或 3 维 [H,W,C]。其它 dtype 明确报错,不静默走错路。
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <mutex>
 
@@ -68,6 +69,10 @@ class VkResizeKernel : public lmflow::Kernel {
     if (out_h_ <= 0 || out_w_ <= 0) {
       return cc.Fail("VkResize needs positive out_h / out_w");
     }
+    if (out_h_ > std::numeric_limits<int32_t>::max() ||
+        out_w_ > std::numeric_limits<int32_t>::max()) {
+      return cc.Fail("VkResize dimensions must not exceed INT32_MAX");
+    }
     return lmflow::Status::Ok();
   }
 
@@ -83,12 +88,21 @@ class VkResizeKernel : public lmflow::Kernel {
       return cc.Fail("VkResize expects a 2D [H,W] or 3D [H,W,C] image");
     }
 
+    const int64_t in_h = image->shape(0);
+    const int64_t in_w = image->shape(1);
+    const int64_t channels = ndim == 3 ? image->shape(2) : 1;
+    constexpr int64_t kMaxDimension = std::numeric_limits<int32_t>::max();
+    if (in_h <= 0 || in_w <= 0 || channels <= 0 || in_h > kMaxDimension ||
+        in_w > kMaxDimension || channels > kMaxDimension) {
+      return cc.Fail("VkResize input dimensions must be within [1, INT32_MAX]");
+    }
+
     ResizeParams params{};
-    params.in_h = static_cast<int32_t>(image->shape(0));
-    params.in_w = static_cast<int32_t>(image->shape(1));
+    params.in_h = static_cast<int32_t>(in_h);
+    params.in_w = static_cast<int32_t>(in_w);
     params.out_h = static_cast<int32_t>(out_h_);
     params.out_w = static_cast<int32_t>(out_w_);
-    params.channels = ndim == 3 ? static_cast<int32_t>(image->shape(2)) : 1;
+    params.channels = static_cast<int32_t>(channels);
     params.scale_y = static_cast<float>(params.in_h) / static_cast<float>(params.out_h);
     params.scale_x = static_cast<float>(params.in_w) / static_cast<float>(params.out_w);
 
