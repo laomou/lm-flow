@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -147,11 +148,29 @@ void RunCase(const char* label, int in_h, int in_w, int channels, int out_h, int
 // (重复注册同名会在静态初始化期报错)。
 
 int main() {
+  // Oversized options must fail during Open, before any narrowing or GPU dispatch.
+  {
+    const std::string yaml =
+        "executors:\n  - { name: gpu, type: ThreadPoolExecutor, num_threads: 1 }\n"
+        "nodes:\n  - { name: rs, kernel: VkResize, executor: gpu, "
+        "input_ports: [in], output_ports: [out], options: { out_h: " +
+        std::to_string(static_cast<int64_t>(std::numeric_limits<int32_t>::max()) + 1) +
+        ", out_w: 1 } }\ninput_ports: [in]\noutput_ports: [out]\n";
+    bool rejected = false;
+    try {
+      lmflow::Graph graph = lmflow::Graph::from_yaml(yaml.c_str());
+      rejected = !graph.start().ok();
+    } catch (const std::exception&) {
+      rejected = true;
+    }
+    Check(rejected, "拒绝超过 INT32_MAX 的 out_h");
+  }
+
   try {
     lmflow::vk::Context::Shared();
   } catch (const std::exception& e) {
     std::printf("skipping: no usable Vulkan device (%s)\n", e.what());
-    return 0;
+    return failures == 0 ? 0 : 1;
   }
 
   const char* forced = std::getenv("LMFLOW_VK_FORCE_STAGING");

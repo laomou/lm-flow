@@ -100,6 +100,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -125,6 +126,17 @@ inline size_t DtypeSize(int32_t dtype) {
   }
   return size;
 }
+
+namespace detail {
+
+inline size_t CheckedMultiply(size_t lhs, size_t rhs, const char* what) {
+  if (rhs != 0 && lhs > std::numeric_limits<size_t>::max() / rhs) {
+    throw std::overflow_error(std::string("flow/vk: ") + what + " overflows size_t");
+  }
+  return lhs * rhs;
+}
+
+}  // namespace detail
 
 inline void Check(VkResult status, const char* what) {
   if (status != VK_SUCCESS) {
@@ -861,12 +873,16 @@ class Image {
     if (ndim <= 0 || ndim > kMaxNdim) {
       throw std::invalid_argument("flow/vk: Image ndim must be within [1, 4]");
     }
+    if (shape == nullptr) throw std::invalid_argument("flow/vk: Image shape must not be null");
     size_t count = 1;
     for (int i = 0; i < ndim; ++i) {
       if (shape[i] <= 0) throw std::invalid_argument("flow/vk: Image shape must be positive");
-      count *= static_cast<size_t>(shape[i]);
+      count = detail::CheckedMultiply(count, static_cast<size_t>(shape[i]),
+                                      "Image element count");
     }
-    const VkDeviceSize bytes = count * DtypeSize(dtype);
+    const size_t byte_count = detail::CheckedMultiply(count, DtypeSize(dtype), "Image byte size");
+    static_assert(sizeof(VkDeviceSize) >= sizeof(size_t), "VkDeviceSize must hold size_t");
+    const VkDeviceSize bytes = static_cast<VkDeviceSize>(byte_count);
 
     Image image;
     image.context_ = context;
@@ -987,10 +1003,15 @@ class Image {
 
   size_t element_count() const {
     size_t count = 1;
-    for (int i = 0; i < ndim_; ++i) count *= static_cast<size_t>(shape_[i]);
+    for (int i = 0; i < ndim_; ++i) {
+      count = detail::CheckedMultiply(count, static_cast<size_t>(shape_[i]),
+                                      "Image element count");
+    }
     return count;
   }
-  size_t byte_size() const { return element_count() * DtypeSize(dtype_); }
+  size_t byte_size() const {
+    return detail::CheckedMultiply(element_count(), DtypeSize(dtype_), "Image byte size");
+  }
 
   /// 把一次 dispatch 的一次性资源挂到本 Image 上,随它一起延迟回收。
   void RetainDispatch(VkCommandBuffer command_buffer, VkDescriptorSet descriptor_set) {
