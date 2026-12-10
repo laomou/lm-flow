@@ -3,7 +3,7 @@
 [English](README.md) | **简体中文**
 
 [![crates.io](https://img.shields.io/crates/v/lmflow.svg?logo=rust)](https://crates.io/crates/lmflow)
-[![PyPI](https://img.shields.io/pypi/v/lm-lmflow.svg?logo=pypi&logoColor=white)](https://pypi.org/project/lm-lmflow/)
+[![PyPI](https://img.shields.io/pypi/v/pylmflow.svg?logo=pypi&logoColor=white)](https://pypi.org/project/pylmflow/)
 [![docs](https://img.shields.io/badge/docs-lm--flow-blue)](https://laomou.github.io/lm-flow/)
 [![ci](https://github.com/laomou/lm-flow/actions/workflows/ci.yml/badge.svg)](https://github.com/laomou/lm-flow/actions/workflows/ci.yml)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
@@ -127,7 +127,7 @@ ctest --test-dir build
 Python:
 
 ```bash
-pip install lm-lmflow               # 预编译 wheel(Linux manylinux / macOS)
+pip install pylmflow                # 预编译 wheel(Linux manylinux / macOS)
 ```
 
 ```python
@@ -305,7 +305,7 @@ target_link_libraries(my_app PRIVATE lmflow::lmflow)     # core + 可选官方 k
 # target_link_libraries(my_app PRIVATE lmflow::core_static)
 ```
 
-> Rust 开发者在 `lmflow/core` 里用 `cargo` 构建引擎，在 `lmflow/cli` 里构建命令行；Python 用户直接 `pip install lm-lmflow`(预编 wheel)。
+> Rust 开发者在 `lmflow/core` 里用 `cargo` 构建引擎，在 `lmflow/cli` 里构建命令行；Python 用户直接 `pip install pylmflow`(预编 wheel)。
 > wheel 由 **scikit-build-core 驱动这同一份根 CMake**(`-DLMFLOW_BUILD_PYTHON=ON`)构建 —— 一份构建定义,而非三份。
 
 C ABI 是唯一稳定接口(`lmflow/flow.h`)；`flow.hpp` 是可选的 C++ 算子糖层，`mat.hpp`

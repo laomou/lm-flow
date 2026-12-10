@@ -77,7 +77,7 @@ native SDK and Python consumers get the optional bundled C++ kernels from the li
 ### Python
 
 ```bash
-pip install lm-lmflow          # prebuilt wheels; import name is `lmflow`
+pip install pylmflow           # prebuilt wheels; import name is `lmflow`
 ```
 
 ```python

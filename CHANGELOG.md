@@ -5,10 +5,15 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Three artifacts ship from one version number: the `lmflow` crate on crates.io, the
-`lm-lmflow` wheel on PyPI (imported as `lmflow`), and the per-platform native SDK attached
+`pylmflow` wheel on PyPI (imported as `lmflow`), and the per-platform native SDK attached
 to each GitHub Release.
 
 ## [Unreleased]
+
+### Changed
+
+- **PyPI distribution renamed from `lm-lmflow` to `pylmflow`.** The Python import name remains
+  `lmflow`; update install commands to `pip install pylmflow`.
 
 ### Added
 
