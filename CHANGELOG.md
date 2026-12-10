@@ -8,7 +8,7 @@ Three artifacts ship from one version number: the `lmflow` crate on crates.io, t
 `pylmflow` wheel on PyPI (imported as `lmflow`), and the per-platform native SDK attached
 to each GitHub Release.
 
-## [Unreleased]
+## [0.4.0] — 2026-12-10
 
 ### Changed
 
@@ -16,6 +16,9 @@ to each GitHub Release.
   `lmflow`; update install commands to `pip install pylmflow`.
 
 ### Added
+
+- **Usage-only LMFlow Agent Skill.** `.agents/skills/lmflow` documents direct CLI
+  workflows, graph configuration, bundled kernels, and debugging for coding agents.
 
 - **CLI task parameters.** `lmflow check-config` and `lmflow run` accept `-- key=value`
   arguments and substitute `${key}` in YAML scalar values before graph validation. Whole-value
@@ -553,6 +556,7 @@ cross-compilation to Android / iOS / HarmonyOS.
 Note: the `v0.1.0` git tag and its GitHub Release were removed after publication; the
 crates.io and PyPI artifacts remain available.
 
+[0.4.0]: https://github.com/laomou/lm-flow/releases/tag/v0.4.0
 [0.3.3]: https://github.com/laomou/lm-flow/releases/tag/v0.3.3
 [0.3.2]: https://github.com/laomou/lm-flow/releases/tag/v0.3.2
 [0.3.1]: https://github.com/laomou/lm-flow/releases/tag/v0.3.1
