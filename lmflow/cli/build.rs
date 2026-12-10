@@ -42,10 +42,11 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         println!("cargo:rustc-link-lib=static={library_name}");
         println!("cargo:rustc-link-arg=/WHOLEARCHIVE:{}", archive.display());
-    } else if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-        println!("cargo:rustc-link-lib=static={library_name}");
-        println!("cargo:rustc-link-arg=-Wl,-force_load,{}", archive.display());
     } else {
+        // Cargo maps `+whole-archive` to the platform linker’s force-load
+        // mechanism. On macOS this must be the only archive reference: a
+        // separate `-l` followed by `-force_load` can leave registration
+        // objects out of the CLI.
         println!("cargo:rustc-link-lib=static:+whole-archive={library_name}");
     }
 
