@@ -1,6 +1,6 @@
 # lmflow 设计方案
 
-> 状态:**成品**。Rust 引擎、C ABI、C++ 糖层、可选 OpenCV adapter、28 个内置算子、
+> 状态:**成品**。Rust 引擎、C ABI、C++ 糖层、可选 OpenCV adapter、23 个内置算子、
 > Python 绑定(pybind11)、原生 SDK 发布(各平台头文件+库)、三端文档站全部就位;
 > **326 个测试**(Rust 282 + soak 2 + doctest 3 + Python 39)全绿,TSan 硬门禁 0 竞态。Rust / C++ / Python 三种宿主的
 > hello_world 都输出正确;支持线程池绑核 + 实时优先级(Linux/Android),可交叉编到
@@ -29,7 +29,7 @@
 | **B(已完成)** | 每条边一个 FIFO;节点就绪 = 每个输入口至少有一个包。多输入按时间戳对齐、bound 传播、`max_in_flight > 1` 并行 context 池均已落地。 |
 | **A(已完成)** | `process_timestamps`:落地为 `batch` 输入策略(攒够一批一次交给算子,见 §7.10)。B/A 两阶段的引擎能力至此全部落地。 |
 
-**批处理(`batch` 输入策略)已支持**(见 §7.10):攒够 `capacity` 个包一次交给算子,`process()` 用 `input_count` / `input_at` 读整批,关流刷余批。用于批推理 / 窗口聚合。**多输入口按时间戳对齐**(与 `sync` 同源,见 §7.10)。内置 `BatchSumKernel` 为样板。
+**批处理(`batch` 输入策略)已支持**(见 §7.10):攒够 `capacity` 个包一次交给算子,`process()` 用 `input_count` / `input_at` 读整批,关流刷余批。用于批推理 / 窗口聚合。**多输入口按时间戳对齐**(与 `sync` 同源,见 §7.10)。测试样板 `BatchSumKernel` 位于 `cpp/tests/kernels/`,不默认注册。
 
 **零输入口 source 节点(生成型算子)已支持**(见 §7.4):内核自产数据、`source_done()` 自报产完；无数据时可 `source_yield(delay)` 协作式让出 worker。源不能挂委托执行器(否则会独占宿主线程)。内置 `RangeSourceKernel` 为样板。
 
@@ -370,7 +370,7 @@ LMFLOW_REGISTER_KERNEL(PassThroughKernel)    // 或 LMFLOW_REGISTER_KERNEL_AS(T,
   whole-archive / force-load；自定义静态算子库也必须采用等价链接方式。
 - **算子与引擎解耦**:注册表(`src/kernel.rs`)是唯一一张语言无关的 `name → vtable` 表,
   C++(`flow.hpp`)、Python(pybind11)、Rust(`trait Kernel`)三条路都汇入同一个
-  `kernel::register`,引擎不知道算子是什么语言写的。内置的 28 个 C++ 算子因此只是**捆绑的
+  `kernel::register`,引擎不知道算子是什么语言写的。内置的 23 个 C++ 算子因此只是**捆绑的
   算子库**、不是引擎的一部分 —— 它们放在 crate 之外(`lmflow/cpp/`,见 §11),**不随发布的
   crate 分发**；由 CMake 构建为独立 `lmflow::kernels` 组件。
 - **引擎不隐式安装任何算子**。Rust 宿主显式调用 `register_kernel`；原生 SDK 与 Python
@@ -1126,7 +1126,7 @@ input_policy: { type: sync_set, sets: [["left", "right"], ["imu"]] }
 `batch` 把多个时间戳**攒成一批**一次交给算子(与「单包/次」相反):`process()` 里 `input_count(i)`
 给出本次批大小、`input_at(i, k)` 取第 k 个包 —— 单包策略下 `input_count` 恒 0/1,故同一套访问器
 两种交付通用。攒够 `capacity` 即触发,**关流时不足一批也刷出**(不丢数据),批的输出时间戳继承批内
-末包(下游单调)。用于批推理、窗口聚合;内置 `BatchSumKernel` 为样板。单正向输入口的有效无损
+末包(下游单调)。用于批推理、窗口聚合;测试样板 `BatchSumKernel` 位于 `cpp/tests/kernels/`,不默认注册。单正向输入口的有效无损
 队列容量不得小于 batch size,否则产出达到批量后会在上游 staging 与下游等待整批之间停滞;
 该组合在建图期拒绝。多正向输入口若容量偏小则产生 `batch_queue_capacity_below_batch_size`
 警告(详见 §7.5)。
@@ -1204,7 +1204,7 @@ nodes:
 
 ### 7.12 反馈环(back-edge)—— 最新值反馈寄存器
 
-默认图必须是 DAG(`check_acyclic` 拒环)。要让边成环(反馈控制、循环状态、流驱动迭代),把消费**反馈**的那个输入口列进节点的 `back_edges`:
+默认图必须是 DAG(`check_acyclic` 拒环)。要让边成环(反馈控制、循环状态、流驱动迭代),把消费**反馈**的那个输入口列进节点的 `back_edges`。下面使用测试样板 `FeedbackAddKernel`(`cpp/tests/kernels/feedback_add.cc`);默认 SDK 不注册它,使用时需自行编译该示例内核。
 
 ```yaml
 nodes:
@@ -1232,7 +1232,7 @@ output_ports: [out]
 | 内存无界(内部边无背压) | **去掉 back-edge 后仍是 DAG**(`check_acyclic` 只跳过标记的反馈边),DAG 内存论证成立;反馈口 cap-1 有界 |
 | 时间戳非单调 | 反馈口不进对齐集 |
 
-**约束**:非 source 节点必须至少留一个正向输入(否则永不触发,`init` 报错);`back_edges` 名字须是本节点输入口;`sync_set` 分组不得含反馈口;**未被 `back_edges` 打断的拓扑环仍报错**。纯建图期 + 调度器局部改动,无新增阻塞 / 锁。内置 `FeedbackAddKernel`(`out = 正向 + 反馈`)为样板,自环即运行累加。
+**约束**:非 source 节点必须至少留一个正向输入(否则永不触发,`init` 报错);`back_edges` 名字须是本节点输入口;`sync_set` 分组不得含反馈口;**未被 `back_edges` 打断的拓扑环仍报错**。纯建图期 + 调度器局部改动,无新增阻塞 / 锁。测试样板 `FeedbackAddKernel`(`out = 正向 + 反馈`,位于 `cpp/tests/kernels/`,不默认注册)演示自环累加。
 
 ### 7.13 重跑(reset)—— 保留算子实例的复位
 
@@ -1448,9 +1448,9 @@ lm-flow/                          仓库根
 │   │       ├── include/lmflow/opencv.hpp
 │   │       └── tests/opencv_test.cc
 │   ├── cpp/                      C++ 侧(**非引擎**,且在 crate 之外 → 不随发布的 crate 分发)
-│   │   ├── kernels/              28 个内置 C++ 算子(共享实现、自注册)
+│   │   ├── kernels/              23 个内置 C++ 算子(共享实现、自注册)
 │   │   ├── abi_assert.cc         跨界结构体布局的编译期校验
-│   │   └── tests/                flow_hpp_test.cc / buffer_util_test.cc + CMakeLists
+│   │   └── tests/                flow_hpp_test.cc / buffer_util_test.cc + kernels/(测试样板)
 │   ├── python/                   src/bindings.cc(pybind11)+ lmflow 包 + CMakeLists
 │   └── examples/                 examples/<lang>/<name>/:cpp · python · rust · android · ios · harmonyos
 ├── third_party/pybind11/         vendored 子模块(仅构建 Python wheel 用)
@@ -1792,7 +1792,7 @@ Debug 三个配置做 `ninja -n` 干跑,断言 profile 与 `--config` 一致,并
 **验证覆盖上的边界**
 
 - **Windows/MSVC 已进入原生 CI**,不再只是交叉 `cargo check`:同一 job 运行纯 Rust 与
-  纯 Rust core 测试，并用 `cl.exe` 独立编译 C11/C++17 公共头、28 个算子、ABI
+  纯 Rust core 测试，并用 `cl.exe` 独立编译 C11/C++17 公共头、23 个算子、ABI
   断言和纯头测试;再用 Visual Studio 生成器分别构建/测试 Debug 与 Release、安装 SDK,
   通过临时最小外部工程验证 `find_package(lmflow)`、静态链接与 ABI 版本,最后构建并运行
   Python 扩展。为此 CMake 按 MSVC 产物名选择 `lmflow.lib`,传播 rustc 实测给出的

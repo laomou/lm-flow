@@ -110,6 +110,19 @@ void TestCheckedArithmetic() {
   }
 }
 
+void TestStringifyKernel() {
+  lmflow::KernelRunner runner("StringifyKernel");
+  Check(runner.start().ok(), "StringifyKernel failed to start");
+  Check(runner.add_input(0, lmflow::Packet::FromI64(-42)).ok(),
+        "StringifyKernel input failed");
+  Check(runner.process(0).ok(), "StringifyKernel process failed");
+  auto output = runner.try_next();
+  Check(output.has_value(), "StringifyKernel produced no output");
+  const char* text = nullptr;
+  Check(output->AsStr(&text) && text && std::strcmp(text, "-42") == 0,
+        "StringifyKernel returned the wrong string");
+}
+
 void ExpectOverflow(lmflow::Graph& graph, const std::string& context) {
   graph.close_all_inputs();
   const lmflow::Status status = graph.wait_done_timeout(5000);
@@ -310,6 +323,7 @@ int main() {
   try {
     TestClampRoundBoundaries();
     TestCheckedArithmetic();
+    TestStringifyKernel();
     TestScaleOverflow();
     TestZipOverflow();
     TestBatchSumOverflow();

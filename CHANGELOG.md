@@ -19,6 +19,13 @@ to each GitHub Release.
   or HWC images represented by Rust `Mat` buffers. All seven are ordinary registered
   kernels and can be composed inside native Blocks.
 
+### Changed
+
+- **Pruned the default bundled registry to 23 kernels.** Removed the no-op
+  `NormalizeKernel` and the accidental `AbiProbeKernel` runtime registration;
+  moved `FeedbackAddKernel`, `BatchSumKernel`, and `StringifyKernel` to test/example
+  sources so they no longer appear as general-purpose built-ins.
+
 ## [0.3.3] — 2026-08-28
 
 ### Changed

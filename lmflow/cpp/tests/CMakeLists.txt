@@ -33,7 +33,11 @@ target_link_libraries(invert_graph_test PRIVATE lmflow::lmflow)
 add_dependencies(invert_graph_test flow_engine)
 add_test(NAME invert_graph_test COMMAND invert_graph_test)
 
-add_executable(numeric_boundary_test numeric_boundary_test.cc)
+add_executable(numeric_boundary_test
+  numeric_boundary_test.cc
+  "${LMFLOW_SRC}/cpp/tests/kernels/feedback_add.cc"
+  "${LMFLOW_SRC}/cpp/tests/kernels/batch_sum.cc"
+  "${LMFLOW_SRC}/cpp/tests/kernels/stringify.cc")
 target_include_directories(numeric_boundary_test PRIVATE
   "${LMFLOW_SRC}/include" "${LMFLOW_SRC}/cpp/kernels")
 target_link_libraries(numeric_boundary_test PRIVATE lmflow::lmflow)

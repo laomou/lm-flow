@@ -1246,10 +1246,13 @@ carry the `Kernel` suffix** — that is what YAML must say. DOT output displays 
 language separately, so kernel names remain language-neutral.
 
 `PassThroughKernel`, `ScaleKernel`, `SumKernel`, `SplitKernel`, `ZipKernel`, `FilterKernel`,
-`StringifyKernel`, `SinkKernel`, `InvertKernel`, `NormalizeKernel`, `MuxKernel`,
-`RangeSourceKernel`, `FeedbackAddKernel`, `BatchSumKernel`, `CastKernel`, `AffineKernel`,
+`SinkKernel`, `InvertKernel`, `MuxKernel`, `RangeSourceKernel`, `CastKernel`, `AffineKernel`,
 `ClampKernel`, `ReduceKernel`, `AddScalarKernel`, `MultiplyScalarKernel`, `ImreadKernel`,
 `ImwriteKernel`, `ImencodeKernel`, `ImdecodeKernel`, `ResizeKernel`, `CropKernel`, `FlipKernel`.
+
+`FeedbackAddKernel`, `BatchSumKernel`, and `StringifyKernel` are test/example kernels under
+`lmflow/cpp/tests/kernels/`; they are deliberately not part of the default registry.
+`NormalizeKernel` and the accidental `AbiProbeKernel` registration are not bundled.
 
 `AddScalarKernel` and `MultiplyScalarKernel` can be used as ordinary Graph Nodes. For small dependent
 operations, put the same Node descriptions inside an explicit `block`. Block is a native Rust-core
