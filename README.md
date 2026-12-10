@@ -3,7 +3,7 @@
 **English** | [简体中文](README.zh-CN.md)
 
 [![crates.io](https://img.shields.io/crates/v/lmflow.svg?logo=rust)](https://crates.io/crates/lmflow)
-[![PyPI](https://img.shields.io/pypi/v/lm-lmflow.svg?logo=pypi&logoColor=white)](https://pypi.org/project/lm-lmflow/)
+[![PyPI](https://img.shields.io/pypi/v/pylmflow.svg?logo=pypi&logoColor=white)](https://pypi.org/project/pylmflow/)
 [![docs](https://img.shields.io/badge/docs-lm--flow-blue)](https://laomou.github.io/lm-flow/)
 [![ci](https://github.com/laomou/lm-flow/actions/workflows/ci.yml/badge.svg)](https://github.com/laomou/lm-flow/actions/workflows/ci.yml)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
@@ -127,7 +127,7 @@ ctest --test-dir build
 Python:
 
 ```bash
-pip install lm-lmflow               # prebuilt wheels (Linux manylinux / macOS)
+pip install pylmflow                # prebuilt wheels (Linux manylinux / macOS)
 ```
 
 ```python
@@ -311,7 +311,7 @@ target_link_libraries(my_app PRIVATE lmflow::lmflow)     # core + optional bundl
 # target_link_libraries(my_app PRIVATE lmflow::core_static)
 ```
 
-> Rust developers use `cargo` in `lmflow/core` for the engine and `lmflow/cli` for the command-line interface; Python users just `pip install lm-lmflow` (prebuilt wheels). The wheel is built by **scikit-build-core driving this same root CMake** (`-DLMFLOW_BUILD_PYTHON=ON`), so there is one build definition, not three.
+> Rust developers use `cargo` in `lmflow/core` for the engine and `lmflow/cli` for the command-line interface; Python users just `pip install pylmflow` (prebuilt wheels). The wheel is built by **scikit-build-core driving this same root CMake** (`-DLMFLOW_BUILD_PYTHON=ON`), so there is one build definition, not three.
 
 Asyncio applications can consume typed output events without polling:
 

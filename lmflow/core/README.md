@@ -78,7 +78,7 @@ rather than ignored: silently doing less than the config asked for is the one fa
 cannot be debugged from the outside.
 
 The same engine is also consumed from C/C++ (`#include "lmflow/flow.h"`, link `liblmflow.a`),
-Python (`pip install lm-lmflow`), and mobile (Android / iOS / HarmonyOS bridges). See the
+Python (`pip install pylmflow`), and mobile (Android / iOS / HarmonyOS bridges). See the
 [repository](https://github.com/laomou/lm-flow) for the native SDK and the 23 bundled C++ kernels —
 those live outside this crate and are not distributed with it.
 
