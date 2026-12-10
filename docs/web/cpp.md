@@ -1294,12 +1294,12 @@ their sources live outside the crate directory.
 
 The bundled image operators accept CPU, `U8`, two-dimensional grayscale or three-dimensional
 HWC buffers. Strided and read-only inputs are packed when an operator needs contiguous pixels;
-every transformed output is a newly allocated contiguous Rust Mat buffer. All operators preserve
-the input timestamp.
+every transformed output is a newly allocated contiguous Rust Mat buffer. Transform nodes
+preserve the input timestamp; source nodes receive an engine-assigned timestamp.
 
 | Kernel | Input → output | Options |
 | --- | --- | --- |
-| `ImreadKernel` | `STRING` path → `BUFFER` | `color_order: rgb|bgr` (default `rgb`) |
+| `ImreadKernel` | source (`0` inputs + `path`) or `STRING` path → `BUFFER` | source mode requires `path`; `color_order: rgb|bgr` (default `rgb`) |
 | `ImwriteKernel` | `BUFFER` → same `BUFFER` | required `path` ending in `.png`, `.jpg`, or `.jpeg`; `color_order`; `quality: 1..100` |
 | `ImencodeKernel` | `BUFFER` → `BYTES` | required `format: png|jpg|jpeg`; `color_order`; `quality` |
 | `ImdecodeKernel` | `BYTES` → `BUFFER` | `color_order` |
@@ -1313,6 +1313,23 @@ the original Packet after writing, preserving its metadata as well as its timest
 `ImencodeKernel` and `ImdecodeKernel` perform the same codec work entirely in memory and do not
 touch the filesystem. Geometry operators use nearest-neighbor sampling; the crop rectangle must
 fit inside the source image.
+
+`ImreadKernel` has two mutually exclusive modes. With `input_ports: []` and
+`options.path`, it is a source that reads one image, emits it with an engine-assigned timestamp,
+and calls `SourceDone()` so the graph can terminate normally. With one `STRING` input and no
+`options.path`, it is a transform that reads the path carried by each input Packet. A source
+without `options.path`, or a transform with `options.path`, fails during `Open()`.
+
+```yaml
+nodes:
+  - name: read
+    kernel: ImreadKernel
+    input_ports: []
+    output_ports: [image]
+    options: {path: input.png}
+input_ports: []
+output_ports: [image]
+```
 
 `ImreadKernel` and `ImwriteKernel` are ordinary nodes, so they can be composed with geometry
 operators inside a native Rust Block:

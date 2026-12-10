@@ -133,6 +133,41 @@ void TestPngRoundTrip(const fs::path &dir) {
           "written PNG did not round-trip");
 }
 
+void TestImreadSourceMode(const fs::path &dir) {
+  const fs::path input_path = dir / "source-input.png";
+  const std::vector<uint8_t> pixels{255, 0,  0,  0,  255, 0,  0,  0,  255,
+                                    10,  20, 30, 40, 50,  60, 70, 80, 90};
+  Require(WritePng(input_path, 3, 2, 3, pixels),
+          "write source-mode PNG fixture failed");
+
+  const std::string yaml = std::string(R"(
+    nodes:
+      - name: read
+        kernel: ImreadKernel
+        input_ports: []
+        output_ports: [image]
+        options: { path: )") +
+                           YamlQuote(input_path.string()) +
+                           R"( }
+    input_ports: []
+    output_ports: [image]
+  )";
+  lmflow::Graph graph = lmflow::Graph::from_yaml(yaml.c_str());
+  lmflow::Poller poller = graph.add_poller("image");
+  Require(graph.start().ok(),
+          std::string("source-mode start failed: ") + graph.last_error());
+
+  auto result = poller.next_timeout(5000);
+  Require(result.has_value(), "timed out waiting for source-mode image");
+  Require(result->Timestamp() != LMFLOW_TS_UNSET,
+          "source-mode image has no assigned timestamp");
+  CheckBuffer(*result, result->Timestamp(), 3, {2, 3, 3}, {9, 3, 1}, pixels);
+  Require(graph.finish().ok(),
+          std::string("source-mode finish failed: ") + graph.last_error());
+  Require(!poller.next_timeout(0).has_value(),
+          "source-mode graph produced more than one image");
+}
+
 void TestBlockRoundTrip(const fs::path &dir) {
   const fs::path input_path = dir / "roundtrip-input.png";
   const fs::path output_path = dir / "block-output.png";
@@ -507,8 +542,30 @@ void TestImageKernelConfigFailures() {
     Require(!graph.start().ok(),
             "invalid image kernel config unexpectedly started: " + yaml);
     Require(std::string(graph.last_error()).find(text) != std::string::npos,
-            "image kernel config error is not descriptive");
+            "image kernel config error is not descriptive: " +
+                std::string(graph.last_error()));
   };
+  expect_start_failure(R"(
+    nodes:
+      - name: read
+        kernel: ImreadKernel
+        input_ports: []
+        output_ports: [image]
+    input_ports: []
+    output_ports: [image]
+  )",
+                       "path");
+  expect_start_failure(R"(
+    nodes:
+      - name: read
+        kernel: ImreadKernel
+        input_ports: [path]
+        output_ports: [image]
+        options: { path: "/tmp/input.png" }
+    input_ports: [path]
+    output_ports: [image]
+  )",
+                       "source mode");
   expect_start_failure(R"(
     nodes:
       - name: encode
@@ -721,6 +778,7 @@ int main() {
 
   try {
     TestPngRoundTrip(dir);
+    TestImreadSourceMode(dir);
     TestBlockRoundTrip(dir);
     TestBgrRoundTrip(dir);
     TestGrayscaleAndJpeg(dir);

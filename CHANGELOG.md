@@ -21,8 +21,9 @@ to each GitHub Release.
   `ImwriteKernel` read/write PNG and JPEG through a portable, vendored stb backend;
   `ImencodeKernel`/`ImdecodeKernel` perform the same conversions in memory;
   and `ResizeKernel` (nearest), `CropKernel`, and `FlipKernel` operate on U8 grayscale
-  or HWC images represented by Rust `Mat` buffers. All seven are ordinary registered
-  kernels and can be composed inside native Blocks.
+  or HWC images represented by Rust `Mat` buffers. `ImreadKernel` supports both a
+  zero-input source mode with `options.path` and a one-input transform mode. All seven
+  are ordinary registered kernels and can be composed inside native Blocks.
 
 ### Changed
 
