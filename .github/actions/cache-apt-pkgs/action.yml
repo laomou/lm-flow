@@ -1,0 +1,44 @@
+name: Cache apt packages
+description: Install apt packages with a persistent user-owned metadata and archive cache
+
+inputs:
+  packages:
+    description: Space-separated apt package list
+    required: true
+  key:
+    description: Short cache key suffix identifying the package set
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Compute cache date
+      id: date
+      shell: bash
+      run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+    - name: Cache apt metadata and archives
+      id: cache
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cache/apt/archives
+          ~/.cache/apt/lists
+        key: ${{ runner.os }}-${{ runner.arch }}-apt-${{ inputs.key }}-${{ steps.date.outputs.day }}-v1
+        restore-keys: |
+          ${{ runner.os }}-${{ runner.arch }}-apt-${{ inputs.key }}-
+
+    - name: Install packages
+      shell: bash
+      run: |
+        mkdir -p "$HOME/.cache/apt/archives/partial" "$HOME/.cache/apt/lists/partial"
+        APT_OPTS=(
+          -o "Dir::Cache::archives=$HOME/.cache/apt/archives/"
+          -o "Dir::State::lists=$HOME/.cache/apt/lists/"
+          -o APT::Sandbox::User=root
+        )
+        if [ "${{ steps.cache.outputs.cache-hit }}" != "true" ]; then
+          sudo apt-get "${APT_OPTS[@]}" update
+        fi
+        sudo apt-get "${APT_OPTS[@]}" install -y --no-install-recommends ${{ inputs.packages }}
+          sudo chown -R "$(id -u):$(id -g)" "$HOME/.cache/apt"

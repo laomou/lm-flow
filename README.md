@@ -270,6 +270,8 @@ lmflow-v0.4.0-linux-x86_64/
 └── lib/       liblmflow_core.a · liblmflow_kernels.a · liblmflow.so
 ```
 
+Desktop FFmpeg variants are published as `lmflow-<version>-linux-x86_64-ffmpeg.tar.gz` and `lmflow-<version>-macos-arm64-ffmpeg.tar.gz`. They include all 14 audio/video kernels but do not bundle FFmpeg; the target machine still needs the FFmpeg 5.1+ shared libraries (for example, `sudo apt install ffmpeg` on Debian/Ubuntu or `brew install ffmpeg` on macOS).
+
 iOS and Android archives contain the SDK libraries but do not ship the desktop CLI.
 
 ```cmake

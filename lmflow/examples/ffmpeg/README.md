@@ -19,6 +19,24 @@ cmake --build build
 
 The default `LMFLOW_BUILD_FFMPEG_KERNELS=OFF` build remains FFmpeg-free.
 
+## Release binaries and runtime dependencies
+
+GitHub Releases provide `lmflow-<version>-linux-x86_64-ffmpeg.tar.gz` and
+`lmflow-<version>-macos-arm64-ffmpeg.tar.gz` desktop SDK archives with all 14
+audio/video kernels registered in `bin/lmflow`. The archives do not bundle
+FFmpeg. Install the FFmpeg 5.1+ runtime shared libraries on the target machine:
+
+```bash
+# Debian/Ubuntu
+sudo apt install ffmpeg
+
+# macOS
+brew install ffmpeg
+```
+
+After extraction, put the archive's `bin` directory on `PATH` and verify the
+kernel inventory with `lmflow kernels --json`.
+
 When `LMFLOW_BUILD_TESTS=ON`, the build also adds `ffmpeg_graph_test`. It
 generates its own WAV and H.264 fixtures, runs the file-read/decode/encode/file-write
 graphs, and verifies the results without requiring the `ffmpeg` executable:
