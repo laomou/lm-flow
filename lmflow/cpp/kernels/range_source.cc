@@ -3,7 +3,7 @@
 // 注意:源节点必须挂线程池 executor(见 config 校验);无限源须自定速(阻塞)或由 host cancel。
 #include <cstdint>
 
-#include "lmflow/flow.hpp"
+#include "kernel_api.hpp"
 
 namespace {
 class RangeSourceKernel : public lmflow::Kernel {
@@ -31,4 +31,6 @@ class RangeSourceKernel : public lmflow::Kernel {
 };
 }  // namespace
 
-LMFLOW_REGISTER_KERNEL(RangeSourceKernel)
+namespace {
+lmflow::KernelRegistration<RangeSourceKernel> g_register_RangeSourceKernel("RangeSourceKernel");
+}  // namespace

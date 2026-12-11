@@ -4,7 +4,7 @@
 #include <limits>
 #include <utility>
 
-#include "lmflow/flow.hpp"
+#include "kernel_api.hpp"
 
 namespace {
 enum class ScalarOperation { Add, Multiply };
@@ -97,5 +97,9 @@ public:
 };
 } // namespace
 
-LMFLOW_REGISTER_KERNEL(AddScalarKernel)
-LMFLOW_REGISTER_KERNEL(MultiplyScalarKernel)
+namespace {
+lmflow::KernelRegistration<AddScalarKernel> g_register_AddScalarKernel("AddScalarKernel");
+}  // namespace
+namespace {
+lmflow::KernelRegistration<MultiplyScalarKernel> g_register_MultiplyScalarKernel("MultiplyScalarKernel");
+}  // namespace

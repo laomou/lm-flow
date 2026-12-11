@@ -1,5 +1,5 @@
 // zip.cc —— 汇合:2 进 1 出,按 tag(A/B)定位端口,时间戳对齐后两口都有值才产出和。
-#include "lmflow/flow.hpp"
+#include "kernel_api.hpp"
 
 #include "integer_util.hpp"
 
@@ -40,4 +40,6 @@ class ZipKernel : public lmflow::Kernel {
 };
 }  // namespace
 
-LMFLOW_REGISTER_KERNEL(ZipKernel)
+namespace {
+lmflow::KernelRegistration<ZipKernel> g_register_ZipKernel("ZipKernel");
+}  // namespace

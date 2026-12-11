@@ -6,9 +6,10 @@ Always confirm availability in the current executable:
 lmflow kernels --json
 ```
 
-A CLI-enabled distribution can include the bundled C++ kernels below. The CLI
-also registers `FileSource` and `FileSink`. Optional FFmpeg audio/video kernels
-are listed separately and require an FFmpeg-enabled build. Kernel names are
+A CLI-enabled distribution loads the bundled C++ kernels below from a
+`kernels/` directory beside the executable. The CLI also registers `FileSource`
+and `FileSink` as built-in Rust adapters. Optional FFmpeg audio/video kernels are
+listed separately and require an FFmpeg plugin pack. Kernel names are
 case-sensitive.
 
 ## Kernel catalog
@@ -50,8 +51,10 @@ case-sensitive.
 
 ### Optional FFmpeg audio/video kernels
 
-Build with `LMFLOW_BUILD_FFMPEG_KERNELS=ON` after installing the target-platform
-FFmpeg development libraries. Confirm the names with `lmflow kernels --json`.
+Install an FFmpeg-enabled release, or build with `LMFLOW_BUILD_FFMPEG_PLUGINS=ON`
+after installing the target-platform FFmpeg development libraries. Static SDK
+builds can instead use `LMFLOW_BUILD_FFMPEG_KERNELS=ON` with
+`LMFLOW_BUILD_KERNEL_PLUGINS=OFF`. Confirm the names with `lmflow kernels --json`.
 
 | Kernel | Purpose |
 |---|---|
@@ -63,10 +66,8 @@ FFmpeg development libraries. Confirm the names with `lmflow kernels --json`.
 | `VideoCapture` | Capture platform camera input as RGB24 `BUFFER` packets. |
 | `VideoFileRead` | Read a video file into one `BYTES` packet. |
 | `VideoFileWrite` | Write encoded video `BYTES` packets to a file. |
-| `VideoDecodeH264` | Decode H.264 `BYTES` to RGB24 `BUFFER` packets. |
-| `VideoEncodeH264` | Encode RGB24 frames to H.264 MP4 `BYTES` at stream close. |
-| `VideoDecodeH265` | Decode H.265 `BYTES` to RGB24 `BUFFER` packets. |
-| `VideoEncodeH265` | Encode RGB24 frames to H.265 MP4 `BYTES` at stream close. |
+| `VideoDecode` | Decode H.264 or H.265 `BYTES` to RGB24 `BUFFER` packets; set `format: h264` or `format: h265`. |
+| `VideoEncode` | Encode RGB24 frames to H.264 or H.265 MP4 `BYTES` at stream close; set `format: h264` or `format: h265`. |
 
 See `lmflow/examples/ffmpeg/README.md` for options, packet metadata, platform
 capture defaults, and memory/cancellation limitations. Audio and video file

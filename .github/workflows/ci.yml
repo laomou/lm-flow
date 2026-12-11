@@ -173,8 +173,13 @@ jobs:
           test ! -e /tmp/sdk/include/lmflow/opencv.hpp \
             || { echo "default SDK unexpectedly installed OpenCV adapter"; exit 1; }
           test -x /tmp/sdk/bin/lmflow
+          test -e /tmp/sdk/bin/kernels/liblmflow_cpp_plugin.so
           /tmp/sdk/bin/lmflow kernels --json \
-            | jq -e '.schema_version == 1 and any(.kernels[]; .name == "ScaleKernel" and .language == "C++")' > /dev/null
+            | jq -e '.schema_version == 1 and any(.kernels[]; .name == "ScaleKernel" and .language == "C++") and any(.kernels[]; .name == "FileSource" and .language == "Rust") and any(.kernels[]; .name == "FileSink" and .language == "Rust")' > /dev/null
+          mkdir -p /tmp/lmflow-cli-only
+          cp /tmp/sdk/bin/lmflow /tmp/lmflow-cli-only/lmflow
+          /tmp/lmflow-cli-only/lmflow kernels --json \
+            | jq -e '[.kernels[].name] | sort == ["FileSink", "FileSource"]' > /dev/null
           if /tmp/sdk/bin/lmflow run /tmp/lmflow-no-such-task.yaml --json \
               > /tmp/lmflow-cli-failure.json 2> /tmp/lmflow-cli-failure.log; then
             echo "lmflow run unexpectedly accepted a missing task"; exit 1
@@ -556,7 +561,7 @@ jobs:
           cmake -S . -B build-ffmpeg -DCMAKE_BUILD_TYPE=Release \
             -DLMFLOW_BUILD_SHARED_LIBS=OFF -DLMFLOW_BUILD_KERNELS=ON \
             -DLMFLOW_BUILD_FFMPEG_KERNELS=ON -DLMFLOW_BUILD_TESTS=ON \
-            -DLMFLOW_BUILD_CLI=ON
+            -DLMFLOW_BUILD_CLI=ON -DLMFLOW_BUILD_KERNEL_PLUGINS=OFF
           cmake --build build-ffmpeg --parallel
           ctest --test-dir build-ffmpeg --output-on-failure
       - name: 安装后的 CLI 暴露全部 FFmpeg 算子
@@ -564,8 +569,7 @@ jobs:
           cmake --install build-ffmpeg --prefix /tmp/lmflow-ffmpeg-sdk
           /tmp/lmflow-ffmpeg-sdk/bin/lmflow kernels --json > /tmp/lmflow-ffmpeg-kernels.json
           for kernel in AudioCapture AudioFileRead AudioFileWrite AudioDecode AudioEncode \
-            VideoCapture VideoFileRead VideoFileWrite VideoDecodeH264 VideoEncodeH264 \
-            VideoDecodeH265 VideoEncodeH265; do
+            VideoCapture VideoFileRead VideoFileWrite VideoDecode VideoEncode; do
             jq -e --arg kernel "$kernel" 'any(.kernels[]; .name == $kernel)' \
               /tmp/lmflow-ffmpeg-kernels.json > /dev/null
           done
@@ -582,8 +586,7 @@ jobs:
           cmake --install build-ffmpeg-plugins --prefix /tmp/lmflow-ffmpeg-plugin-sdk
           /tmp/lmflow-ffmpeg-plugin-sdk/bin/lmflow kernels --json > /tmp/lmflow-plugin-kernels.json
           for kernel in AudioCapture AudioFileRead AudioFileWrite AudioDecode AudioEncode \
-            VideoCapture VideoFileRead VideoFileWrite VideoDecodeH264 VideoEncodeH264 \
-            VideoDecodeH265 VideoEncodeH265; do
+            VideoCapture VideoFileRead VideoFileWrite VideoDecode VideoEncode; do
             jq -e --arg kernel "$kernel" 'any(.kernels[]; .name == $kernel)' \
               /tmp/lmflow-plugin-kernels.json > /dev/null
           done

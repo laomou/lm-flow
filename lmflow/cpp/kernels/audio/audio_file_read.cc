@@ -41,4 +41,6 @@ class AudioFileReadKernel : public lmflow::Kernel {
 };
 }  // namespace
 
-LMFLOW_REGISTER_KERNEL_AS(AudioFileReadKernel, "AudioFileRead")
+namespace {
+lmflow::KernelRegistration<AudioFileReadKernel> g_register_AudioFileReadKernel("AudioFileRead");
+}  // namespace

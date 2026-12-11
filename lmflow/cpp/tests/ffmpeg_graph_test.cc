@@ -215,8 +215,8 @@ std::string AudioGraph(const fs::path& input, const std::string& decoder_format,
   )";
 }
 
-std::string VideoGraph(const fs::path& input, const std::string& decoder,
-                       const std::string& encoder, const fs::path& output) {
+std::string VideoGraph(const fs::path& input, const std::string& decoder_format,
+                       const std::string& encoder_format, const fs::path& output) {
   return std::string(R"(
     nodes:
       - name: read
@@ -224,13 +224,15 @@ std::string VideoGraph(const fs::path& input, const std::string& decoder,
         output_ports: [data]
         options: { path: )") + YamlQuote(input.string()) + R"( }
       - name: decode
-        kernel: )" + decoder + R"(
+        kernel: VideoDecode
         input_ports: [data]
         output_ports: [rgb]
+        options: { format: )" + YamlQuote(decoder_format) + R"( }
       - name: encode
-        kernel: )" + encoder + R"(
+        kernel: VideoEncode
         input_ports: [rgb]
         output_ports: [encoded]
+        options: { format: )" + YamlQuote(encoder_format) + R"( }
       - name: write
         kernel: VideoFileWrite
         input_ports: [encoded]
@@ -353,10 +355,10 @@ void TestVideoRoundTrip(const TempDir& dir) {
   const fs::path h264_input = dir.path() / "input-h264.mp4";
   const fs::path h265_output = dir.path() / "output-h265.mp4";
   WriteFile(h264_input, h264);
-  RunGraph(VideoGraph(h264_input, "VideoDecodeH264", "VideoEncodeH265", h265_output),
+  RunGraph(VideoGraph(h264_input, "h264", "h265", h265_output),
            "H.264 to H.265 graph");
   const std::vector<uint8_t> h265 = ReadFile(h265_output);
-  Require(!h265.empty(), "VideoEncodeH265 produced no bytes");
+  Require(!h265.empty(), "VideoEncode(format=h265) produced no bytes");
 
   lmflow::ffmpeg::VideoDecoder decoder;
   Require(decoder.OpenMemory(h265, &error, AV_CODEC_ID_H265),
@@ -380,9 +382,16 @@ void TestVideoRoundTrip(const TempDir& dir) {
 
   lmflow::ffmpeg::VideoDecoder wrong_codec;
   Require(!wrong_codec.OpenMemory(h264, &error, AV_CODEC_ID_H265),
-          "VideoDecodeH265 accepted H.264 input");
+          "VideoDecode(format=h265) accepted H.264 input");
   Require(error.find("does not match") != std::string::npos,
           "video codec mismatch error was not descriptive");
+
+  ExpectGraphFailure(VideoGraph(h264_input, "av1", "h265", h265_output),
+                     "format must be h264 or h265",
+                     "invalid VideoDecode format");
+  ExpectGraphFailure(VideoGraph(h264_input, "h264", "av1", h265_output),
+                     "format must be h264 or h265",
+                     "invalid VideoEncode format");
 
   std::printf("ffmpeg_graph_test: H.264 -> H.265 graph round-trip passed\n");
 }
@@ -401,6 +410,21 @@ int main(int argc, char** argv) {
       }
       fs::create_directories(fs::path(argv[2]).parent_path());
       WriteWav(argv[2], kSampleRate, 1, pcm);
+      return 0;
+    }
+    if (argc == 3 && std::strcmp(argv[1], "--fixture-h264") == 0) {
+      if (!HasEncoder("libx264")) return 0;
+      std::vector<uint8_t> h264;
+      std::string error;
+      lmflow::ffmpeg::VideoEncoder encoder(AV_CODEC_ID_H264, "mp4");
+      for (const auto& frame : MakeVideoFrames()) {
+        Require(encoder.AddFrame(frame, &error),
+                "failed to encode H.264 fixture: " + error);
+      }
+      Require(encoder.Finish(&h264, &error),
+              "failed to finish H.264 fixture: " + error);
+      fs::create_directories(fs::path(argv[2]).parent_path());
+      WriteFile(argv[2], h264);
       return 0;
     }
     const TempDir dir;

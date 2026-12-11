@@ -81,4 +81,6 @@ class VideoCaptureKernel : public lmflow::Kernel {
 };
 }  // namespace
 
-LMFLOW_REGISTER_KERNEL_AS(VideoCaptureKernel, "VideoCapture")
+namespace {
+lmflow::KernelRegistration<VideoCaptureKernel> g_register_VideoCaptureKernel("VideoCapture");
+}  // namespace

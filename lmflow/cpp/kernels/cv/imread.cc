@@ -3,7 +3,7 @@
 #include <string>
 
 #include "image_io.hpp"
-#include "lmflow/flow.hpp"
+#include "../kernel_api.hpp"
 
 namespace {
 class ImreadKernel : public lmflow::Kernel {
@@ -77,4 +77,6 @@ private:
 };
 } // namespace
 
-LMFLOW_REGISTER_KERNEL(ImreadKernel)
+namespace {
+lmflow::KernelRegistration<ImreadKernel> g_register_ImreadKernel("ImreadKernel");
+}  // namespace

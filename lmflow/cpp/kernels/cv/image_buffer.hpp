@@ -6,7 +6,7 @@
 #include <vector>
 
 #include "lmflow/flow.h"
-#include "lmflow/flow.hpp"
+#include "../kernel_api.hpp"
 
 namespace lmflow {
 namespace detail {

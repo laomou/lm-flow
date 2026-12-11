@@ -74,4 +74,6 @@ class AudioDecodeKernel : public lmflow::Kernel {
 };
 }  // namespace
 
-LMFLOW_REGISTER_KERNEL_AS(AudioDecodeKernel, "AudioDecode")
+namespace {
+lmflow::KernelRegistration<AudioDecodeKernel> g_register_AudioDecodeKernel("AudioDecode");
+}  // namespace

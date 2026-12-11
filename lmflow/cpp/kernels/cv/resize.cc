@@ -6,7 +6,7 @@
 
 #include "image_buffer.hpp"
 #include "image_geometry.hpp"
-#include "lmflow/flow.hpp"
+#include "../kernel_api.hpp"
 
 namespace {
 class ResizeKernel : public lmflow::Kernel {
@@ -79,4 +79,6 @@ private:
 };
 } // namespace
 
-LMFLOW_REGISTER_KERNEL(ResizeKernel)
+namespace {
+lmflow::KernelRegistration<ResizeKernel> g_register_ResizeKernel("ResizeKernel");
+}  // namespace

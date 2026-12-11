@@ -1044,6 +1044,25 @@ struct KernelAdapter {
   }
 };
 
+/// Register one kernel by its YAML name. Plugin builds queue the descriptor until
+/// lmflow_kernel_plugin_register() supplies the host ABI; static builds register immediately.
+template <typename T>
+inline LMFlowStatus RegisterKernel(const char* name) {
+#ifdef LMFLOW_KERNEL_PLUGIN
+  return plugin_detail::QueueKernel(name, KernelAdapter<T>::vtable());
+#else
+  return lmflow_register_kernel_with_language(
+      name, KernelAdapter<T>::vtable(), nullptr, LMFLOW_KERNEL_LANGUAGE_CPP);
+#endif
+}
+
+/// Function-based alternative to LMFLOW_REGISTER_KERNEL for built-in kernels that
+/// must share the same source between static SDK archives and loadable plugins.
+template <typename T>
+struct KernelRegistration {
+  explicit KernelRegistration(const char* name) { static_cast<void>(RegisterKernel<T>(name)); }
+};
+
 }  // namespace lmflow
 
 /*

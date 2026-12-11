@@ -2,7 +2,7 @@
 // options: min(默认 -inf)、max(默认 +inf)—— 只设一侧即单侧钳位。
 #include <limits>
 
-#include "lmflow/flow.hpp"
+#include "kernel_api.hpp"
 
 #include "buffer_util.hpp"
 namespace {
@@ -46,4 +46,6 @@ class ClampKernel : public lmflow::Kernel {
 };
 }  // namespace
 
-LMFLOW_REGISTER_KERNEL(ClampKernel)
+namespace {
+lmflow::KernelRegistration<ClampKernel> g_register_ClampKernel("ClampKernel");
+}  // namespace

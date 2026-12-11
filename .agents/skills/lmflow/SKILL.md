@@ -24,8 +24,10 @@ lmflow --help
 ```
 
 Use `lmflow kernels --json` as the source of truth for kernels available in the
-current executable. A minimal CLI may expose only `FileSource` and `FileSink`; a
-CLI-enabled distribution can also expose the bundled C++ kernels.
+current executable. A minimal CLI may expose only `FileSource` and `FileSink`.
+CLI-enabled distributions load the bundled C++ kernels from a `kernels/`
+directory beside the executable; if that directory is missing, only the built-in
+Rust file adapters remain available.
 
 ## Standard workflow
 

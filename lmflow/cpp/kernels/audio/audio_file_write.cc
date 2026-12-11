@@ -56,4 +56,6 @@ class AudioFileWriteKernel : public lmflow::Kernel {
 };
 }  // namespace
 
-LMFLOW_REGISTER_KERNEL_AS(AudioFileWriteKernel, "AudioFileWrite")
+namespace {
+lmflow::KernelRegistration<AudioFileWriteKernel> g_register_AudioFileWriteKernel("AudioFileWrite");
+}  // namespace

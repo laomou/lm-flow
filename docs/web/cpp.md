@@ -693,12 +693,17 @@ class ScaleKernel : public lmflow::Kernel {
   int64_t factor_ = 2;
 };
 
-LMFLOW_REGISTER_KERNEL(ScaleKernel);   // registers under "ScaleKernel"
+namespace {
+lmflow::KernelRegistration<ScaleKernel> g_scale_registration("ScaleKernel");
+}  // namespace
 ```
 
-`LMFLOW_REGISTER_KERNEL_AS(T, "OtherName")` registers under a different name.
+`lmflow::RegisterKernel<T>("OtherName")` registers under a different name. The macro forms
+`LMFLOW_REGISTER_KERNEL(T)` and `LMFLOW_REGISTER_KERNEL_AS(T, "OtherName")` remain available for
+third-party kernels; bundled kernels use the function-based form so the same sources build as
+static SDK archives and loadable plugins.
 
-> **Static-initialisation caveat.** `LMFLOW_REGISTER_KERNEL` declares a static registrar object,
+> **Static-initialisation caveat.** `KernelRegistration` and `LMFLOW_REGISTER_KERNEL` declare static registrar objects,
 > which an ordinary static-library link may strip when nothing else references its object file.
 > `lmflow::lmflow` and `lmflow::kernels` preserve the complete bundled archive automatically
 > (`--whole-archive`, `-force_load`, or `/WHOLEARCHIVE`). Apply the equivalent option when
@@ -1365,9 +1370,11 @@ complete codec can replace the isolated implementation in `lmflow/cpp/kernels/cv
 
 ### Optional FFmpeg audio/video kernels
 
-These twelve C++ kernels are compiled only when `LMFLOW_BUILD_FFMPEG_KERNELS=ON`. FFmpeg 5.1+
-is an external system dependency, not vendored source. The CLI statically links the kernel archive and
-therefore needs the corresponding FFmpeg shared libraries at runtime.
+These ten C++ kernels require FFmpeg 5.1+, an external system dependency that is not vendored.
+They can be linked into the bundled kernel archive with `LMFLOW_BUILD_FFMPEG_KERNELS=ON`, or built as
+separate audio/video plugins with `LMFLOW_BUILD_FFMPEG_PLUGINS=ON`. The latter is the default for CLI
+release packs: `bin/lmflow` stays FFmpeg-free and loads the plugins from `bin/kernels/`. The target
+machine must provide the FFmpeg shared libraries at runtime.
 
 | Kernel | Input → output |
 | --- | --- |
@@ -1379,10 +1386,8 @@ therefore needs the corresponding FFmpeg shared libraries at runtime.
 | `VideoCapture` | source → RGB24 `BUFFER` |
 | `VideoFileRead` | source → encoded video `BYTES` |
 | `VideoFileWrite` | encoded video `BYTES` → forwarded `BYTES` |
-| `VideoDecodeH264` | H.264 `BYTES` → RGB24 `BUFFER` |
-| `VideoEncodeH264` | RGB24 `BUFFER` → H.264 MP4 `BYTES` at stream close |
-| `VideoDecodeH265` | H.265 `BYTES` → RGB24 `BUFFER` |
-| `VideoEncodeH265` | RGB24 `BUFFER` → H.265 MP4 `BYTES` at stream close |
+| `VideoDecode` | `format: h264` or `format: h265` `BYTES` → RGB24 `BUFFER` |
+| `VideoEncode` | RGB24 `BUFFER` → H.264 or H.265 MP4 `BYTES` at stream close |
 
 See [`lmflow/examples/ffmpeg/`](https://github.com/laomou/lmflow/tree/main/lmflow/examples/ffmpeg)
 for graph examples, options, packet metadata, platform capture defaults, and the current

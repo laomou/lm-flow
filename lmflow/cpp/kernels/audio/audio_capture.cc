@@ -100,4 +100,6 @@ class AudioCaptureKernel : public lmflow::Kernel {
 };
 }  // namespace
 
-LMFLOW_REGISTER_KERNEL_AS(AudioCaptureKernel, "AudioCapture")
+namespace {
+lmflow::KernelRegistration<AudioCaptureKernel> g_register_AudioCaptureKernel("AudioCapture");
+}  // namespace

@@ -351,7 +351,9 @@ class PassThroughKernel : public lmflow::Kernel {
     return lmflow::Status::Ok();
   }
 };
-LMFLOW_REGISTER_KERNEL(PassThroughKernel)    // 或 LMFLOW_REGISTER_KERNEL_AS(T, "别名")
+namespace {
+lmflow::KernelRegistration<PassThroughKernel> g_pass_through_registration("PassThroughKernel");
+}  // namespace
 ```
 
 - 静态 `GetContract` 可选,有则经 SFINAE 自动接线。
@@ -365,9 +367,11 @@ LMFLOW_REGISTER_KERNEL(PassThroughKernel)    // 或 LMFLOW_REGISTER_KERNEL_AS(T,
   绑成一个动作,让人**难以**漏掉文本。内置 `CastKernel` 是用法样板。
 - **异常路径也带原因**:`KernelAdapter` 的 `catch` 会把 `std::exception::what()` 写进 Context
   (非 std 异常则给出固定说明)。此前异常这条路只剩一个错误码、诊断信息为零。
-- 注册:**所有 C++ 算子统一使用 `LMFLOW_REGISTER_KERNEL` 自注册**。静态库中的注册对象
-  可能被链接器裁剪，因此 `lmflow::lmflow` / `lmflow::kernels` 在各平台自动使用
-  whole-archive / force-load；自定义静态算子库也必须采用等价链接方式。
+- 注册:内置 C++ 算子使用函数式 `lmflow::KernelRegistration<T>` + `RegisterKernel<T>()`,
+  不依赖算子注册宏；第三方算子仍可使用 `LMFLOW_REGISTER_KERNEL` / `LMFLOW_REGISTER_KERNEL_AS`。
+  插件构建时描述符先进入隐藏队列,宿主校验 ABI 后再统一注册。静态库中的注册对象可能被链接器
+  裁剪，因此 `lmflow::lmflow` / `lmflow::kernels` 在各平台自动使用 whole-archive / force-load；
+  自定义静态算子库也必须采用等价链接方式。
 - **算子与引擎解耦**:注册表(`src/kernel.rs`)是唯一一张语言无关的 `name → vtable` 表,
   C++(`flow.hpp`)、Python(pybind11)、Rust(`trait Kernel`)三条路都汇入同一个
   `kernel::register`,引擎不知道算子是什么语言写的。内置的 23 个 C++ 算子因此只是**捆绑的
@@ -376,7 +380,7 @@ LMFLOW_REGISTER_KERNEL(PassThroughKernel)    // 或 LMFLOW_REGISTER_KERNEL_AS(T,
 - **引擎不隐式安装任何算子**。Rust 宿主显式调用 `register_kernel`；原生 SDK 与 Python
   通过链接可选的 `lmflow::kernels` 获得 C++ 算子。注册来源只有“宿主代码”或“链接组件”，
   不再存在建图时修改全局注册表的隐藏路径。
-- 内置算子清单见 `cpp/kernels/`，每个翻译单元各自注册。其中**张量前处理组**(纯数值 BUFFER):
+- 内置算子清单见 `cpp/kernels/`，每个翻译单元通过函数式注册对象各自注册。其中**张量前处理组**(纯数值 BUFFER):
   `Cast`(dtype 转换)、`Affine`(`x*scale+shift`)、`Clamp`、`Reduce`(→F64 标量)——
   统一走 double 做 dtype 分派,要求连续缓冲。**含 F16**:`buffer_util.hpp` 自带
   binary16 ↔ double 的软件转换(见 §5.3),故 `dtype: f16` 可直接作输入或输出。示例见

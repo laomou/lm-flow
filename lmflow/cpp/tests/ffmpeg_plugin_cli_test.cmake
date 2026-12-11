@@ -16,13 +16,12 @@ endfunction()
 function(_expect_media_kernels json)
   string(REGEX MATCHALL "\"name\":\"(Audio|Video)[^\"]*\"" _names "${json}")
   list(LENGTH _names _count)
-  if(NOT _count EQUAL 12)
-    message(FATAL_ERROR "expected 12 audio/video kernels, got ${_count}: ${json}")
+  if(NOT _count EQUAL 10)
+    message(FATAL_ERROR "expected 10 audio/video kernels, got ${_count}: ${json}")
   endif()
   foreach(_kernel IN ITEMS
       AudioCapture AudioFileRead AudioFileWrite AudioDecode AudioEncode
-      VideoCapture VideoFileRead VideoFileWrite VideoDecodeH264 VideoEncodeH264
-      VideoDecodeH265 VideoEncodeH265)
+      VideoCapture VideoFileRead VideoFileWrite VideoDecode VideoEncode)
     if(NOT json MATCHES "\"name\":\"${_kernel}\"")
       message(FATAL_ERROR "missing plugin kernel ${_kernel}: ${json}")
     endif()
@@ -94,4 +93,23 @@ if(NOT _wav_hex MATCHES "^52494646........57415645$")
   message(FATAL_ERROR "AudioEncode plugin did not produce WAV bytes: ${_wav_hex}")
 endif()
 
-message(STATUS "ffmpeg_plugin_cli_test: plugin discovery and audio round-trip passed")
+if(EXISTS "${H264}")
+  file(TO_CMAKE_PATH "${H264}" _h264)
+  file(TO_CMAKE_PATH "${TEST_DIR}/output-h265.mp4" _h265)
+  file(WRITE "${TEST_DIR}/h264-to-h265.yaml"
+    "nodes:\n"
+    "  - name: read\n    kernel: VideoFileRead\n    output_ports: [input_bytes]\n    options: { path: \"${_h264}\" }\n"
+    "  - name: decode\n    kernel: VideoDecode\n    input_ports: [input_bytes]\n    output_ports: [rgb]\n    options: { format: h264 }\n"
+    "  - name: encode\n    kernel: VideoEncode\n    input_ports: [rgb]\n    output_ports: [output_bytes]\n    options: { format: h265 }\n"
+    "  - name: write\n    kernel: VideoFileWrite\n    input_ports: [output_bytes]\n    options: { path: \"${_h265}\" }\n")
+  _run_cli(_video run "${TEST_DIR}/h264-to-h265.yaml" --json)
+  if(NOT _video MATCHES "\"ok\":true" OR NOT _video MATCHES "\"video.frames_encoded\":[1-9]")
+    message(FATAL_ERROR "plugin video graph did not encode H.265: ${_video}")
+  endif()
+  file(READ "${TEST_DIR}/output-h265.mp4" _mp4_hex HEX LIMIT 12)
+  if(NOT _mp4_hex MATCHES "^........66747970")
+    message(FATAL_ERROR "VideoEncode plugin did not produce MP4 bytes: ${_mp4_hex}")
+  endif()
+endif()
+
+message(STATUS "ffmpeg_plugin_cli_test: plugin discovery and media round-trips passed")

@@ -1,5 +1,5 @@
 // passthrough.cc —— 零拷贝直通:把输入原样转发到输出(复用同一 payload,不拷贝)。
-#include "lmflow/flow.hpp"
+#include "kernel_api.hpp"
 
 namespace {
 class PassThroughKernel : public lmflow::Kernel {
@@ -15,4 +15,6 @@ class PassThroughKernel : public lmflow::Kernel {
 };
 }  // namespace
 
-LMFLOW_REGISTER_KERNEL(PassThroughKernel)
+namespace {
+lmflow::KernelRegistration<PassThroughKernel> g_register_PassThroughKernel("PassThroughKernel");
+}  // namespace

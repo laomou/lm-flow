@@ -35,6 +35,19 @@ Plugin handles and their code remain loaded until the CLI exits. There is no unl
 names share one global registry with built-ins: duplicate names are rejected. Exact duplicate
 custom type descriptors are idempotent; conflicting descriptors are rejected.
 
+## Bundled C++ kernels
+
+When `LMFLOW_BUILD_CLI=ON` and `LMFLOW_BUILD_KERNELS=ON`, CMake defaults `LMFLOW_BUILD_KERNEL_PLUGINS` to `ON`. The CLI then
+contains only the Rust `FileSource` and `FileSink` host adapters; all 23 bundled base/image C++
+kernels are compiled into `kernels/liblmflow_cpp_plugin` beside the executable. Moving or copying
+the CLI without that directory removes the C++ kernel inventory. Set
+`LMFLOW_BUILD_KERNEL_PLUGINS=OFF` to restore the legacy statically linked CLI.
+
+Plugin mode changes only the CLI packaging boundary. The static `lmflow_kernels.a` target is still
+built and installed for C/C++ SDK and Python consumers, preserving direct static registration.
+Optional FFmpeg kernels remain separate `liblmflow_audio_plugin` and `liblmflow_video_plugin`
+modules when `LMFLOW_BUILD_FFMPEG_PLUGINS=ON`.
+
 ## Authoring a C++ plugin
 
 Use a shared-library target, not an executable or static archive. Include `lmflow/plugin.hpp`
@@ -63,7 +76,9 @@ class DoubleKernel : public lmflow::Kernel {
   }
 };
 
-LMFLOW_REGISTER_KERNEL_AS(DoubleKernel, "ExampleDouble");
+namespace {
+lmflow::KernelRegistration<DoubleKernel> g_double_registration("ExampleDouble");
+}  // namespace
 LMFLOW_DEFINE_KERNEL_PLUGIN()
 ```
 

@@ -2,7 +2,7 @@
 // 连续且独占时零拷贝就地取反;被共享或带非连续 strides 时才复制,保证不污染其它分支。
 #include <cstdint>
 
-#include "lmflow/flow.hpp"
+#include "kernel_api.hpp"
 
 namespace {
 class InvertKernel : public lmflow::Kernel {
@@ -45,4 +45,6 @@ class InvertKernel : public lmflow::Kernel {
 };
 }  // namespace
 
-LMFLOW_REGISTER_KERNEL(InvertKernel)
+namespace {
+lmflow::KernelRegistration<InvertKernel> g_register_InvertKernel("InvertKernel");
+}  // namespace

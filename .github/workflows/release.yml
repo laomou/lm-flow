@@ -131,23 +131,23 @@ jobs:
           fi
           if [ "${{ matrix.cli }}" = "ON" ]; then
             test -x "$PKG/bin/lmflow"
-            if [ "${{ matrix.cli }}" = "ON" ]; then
-              "$PKG/bin/lmflow" --version
-              KERNELS_JSON="$("$PKG/bin/lmflow" kernels --json)"
-              printf '%s\n' "$KERNELS_JSON" | grep -q '"name":"ScaleKernel"'
-              if [ "${{ matrix.plugins }}" = "ON" ]; then
-                # Base CLI is FFmpeg-free; the adjacent kernels pack supplies media operators.
-                mv "$PKG/bin/kernels" "$PKG/kernels.saved"
-                BASE_JSON="$("$PKG/bin/lmflow" kernels --json)"
-                ! printf '%s\n' "$BASE_JSON" | grep -q '"name":"AudioCapture"'
-                mv "$PKG/kernels.saved" "$PKG/bin/kernels"
-                KERNELS_JSON="$("$PKG/bin/lmflow" kernels --json)"
-                for KERNEL in AudioCapture AudioFileRead AudioFileWrite AudioDecode AudioEncode VideoCapture VideoFileRead VideoFileWrite VideoDecodeH264 VideoEncodeH264 VideoDecodeH265 VideoEncodeH265; do
-                  printf '%s\n' "$KERNELS_JSON" | grep -q "\"name\":\"$KERNEL\""
-                done
-              else
-                ! printf '%s\n' "$KERNELS_JSON" | grep -q '"name":"AudioCapture"'
-              fi
+            "$PKG/bin/lmflow" --version
+            # C++ operators are supplied by the adjacent plugin pack, not linked into the CLI.
+            mv "$PKG/bin/kernels" "$PKG/kernels.saved"
+            BASE_JSON="$("$PKG/bin/lmflow" kernels --json)"
+            printf '%s\n' "$BASE_JSON" | grep -q '"name":"FileSource"'
+            printf '%s\n' "$BASE_JSON" | grep -q '"name":"FileSink"'
+            ! printf '%s\n' "$BASE_JSON" | grep -q '"name":"ScaleKernel"'
+            ! printf '%s\n' "$BASE_JSON" | grep -q '"name":"AudioCapture"'
+            mv "$PKG/kernels.saved" "$PKG/bin/kernels"
+            KERNELS_JSON="$("$PKG/bin/lmflow" kernels --json)"
+            printf '%s\n' "$KERNELS_JSON" | grep -q '"name":"ScaleKernel"'
+            if [ "${{ matrix.plugins }}" = "ON" ]; then
+              for KERNEL in AudioCapture AudioFileRead AudioFileWrite AudioDecode AudioEncode VideoCapture VideoFileRead VideoFileWrite VideoDecode VideoEncode; do
+                printf '%s\n' "$KERNELS_JSON" | grep -q "\"name\":\"$KERNEL\""
+              done
+            else
+              ! printf '%s\n' "$KERNELS_JSON" | grep -q '"name":"AudioCapture"'
             fi
           else
             test ! -e "$PKG/bin/lmflow"

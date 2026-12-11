@@ -1,5 +1,5 @@
 // scale.cc —— 参数化数值变换:读 options.factor,输出 输入×factor(示范读参数 + 类型声明)。
-#include "lmflow/flow.hpp"
+#include "kernel_api.hpp"
 
 #include "integer_util.hpp"
 
@@ -29,4 +29,6 @@ class ScaleKernel : public lmflow::Kernel {
 };
 }  // namespace
 
-LMFLOW_REGISTER_KERNEL(ScaleKernel)
+namespace {
+lmflow::KernelRegistration<ScaleKernel> g_register_ScaleKernel("ScaleKernel");
+}  // namespace

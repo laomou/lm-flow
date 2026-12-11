@@ -56,4 +56,6 @@ class VideoFileWriteKernel : public lmflow::Kernel {
 };
 }  // namespace
 
-LMFLOW_REGISTER_KERNEL_AS(VideoFileWriteKernel, "VideoFileWrite")
+namespace {
+lmflow::KernelRegistration<VideoFileWriteKernel> g_register_VideoFileWriteKernel("VideoFileWrite");
+}  // namespace
