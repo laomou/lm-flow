@@ -178,9 +178,12 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: assets
-          pattern: |
-            sdk-*
-            wheels-*
+          pattern: sdk-*
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          path: assets
+          pattern: wheels-*
           merge-multiple: true
       - uses: softprops/action-gh-release@v3.0.2
         with:
