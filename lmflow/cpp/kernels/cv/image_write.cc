@@ -8,7 +8,7 @@
 #include "../kernel_api.hpp"
 
 namespace {
-class ImwriteKernel : public lmflow::Kernel {
+class ImageWriteKernel : public lmflow::Kernel {
 public:
   static void GetContract(lmflow::Contract &c) {
     c.InputSetBuiltin(0, LMFLOW_TYPE_BUFFER);
@@ -42,17 +42,17 @@ public:
     lmflow::Packet packet = cc.TakeInput(0);
     LMFlowBuffer buffer{};
     LMFLOW_RET_CHECK_MSG(cc, packet.AsBuffer(&buffer),
-                         "ImwriteKernel input must be a BUFFER packet");
+                         "ImageWrite input must be a BUFFER packet");
     lmflow::detail::ImageShape shape;
     std::vector<uint8_t> pixels;
     std::string error;
     if (!lmflow::detail::ReadImageBuffer(buffer, &shape, &pixels, &error)) {
-      return cc.Fail(("ImwriteKernel: " + error).c_str());
+      return cc.Fail(("ImageWrite: " + error).c_str());
     }
     if (!lmflow::detail::WriteImage(path_, pixels.data(), shape.width,
                                     shape.height, shape.channels, color_order_,
                                     static_cast<int>(quality_), &error)) {
-      return cc.Fail(("ImwriteKernel: " + error).c_str());
+      return cc.Fail(("ImageWrite: " + error).c_str());
     }
 
     cc.CounterAdd("images_written");
@@ -68,5 +68,5 @@ private:
 } // namespace
 
 namespace {
-lmflow::KernelRegistration<ImwriteKernel> g_register_ImwriteKernel("ImwriteKernel");
+lmflow::KernelRegistration<ImageWriteKernel> g_register_ImageWriteKernel("ImageWrite");
 }  // namespace

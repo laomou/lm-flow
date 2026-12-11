@@ -31,6 +31,12 @@ to each GitHub Release.
   `bin/kernels/` and keeps the CLI FFmpeg-free; the release variants use this plugin layout. FFmpeg remains
   an external runtime shared-library dependency.
 
+### Changed
+
+- **Image kernel names aligned with audio/video naming.** `ImreadKernel`, `ImwriteKernel`,
+  `ImencodeKernel`, and `ImdecodeKernel` are now `ImageRead`, `ImageWrite`, `ImageEncode`, and
+  `ImageDecode`; update graph YAML and references accordingly.
+
 ## [0.4.0] — 2026-12-10
 
 ### Changed

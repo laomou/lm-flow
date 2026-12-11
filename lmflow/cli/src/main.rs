@@ -899,7 +899,7 @@ mod tests {
         for name in ["__lmflow.route", "__lmflow.block", "__lmflow.future"] {
             assert!(!is_user_visible_kernel(name), "{name}");
         }
-        for name in ["FileSource", "ImreadKernel", "__lmflowx.Custom"] {
+        for name in ["FileSource", "ImageRead", "__lmflowx.Custom"] {
             assert!(is_user_visible_kernel(name), "{name}");
         }
     }

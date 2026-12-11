@@ -6,7 +6,7 @@
 #include "../kernel_api.hpp"
 
 namespace {
-class ImreadKernel : public lmflow::Kernel {
+class ImageReadKernel : public lmflow::Kernel {
 public:
   static void GetContract(lmflow::Contract &c) {
     if (c.NumInputs() != 0)
@@ -23,18 +23,18 @@ public:
 
     source_mode_ = cc.NumInputs() == 0;
     if (cc.NumInputs() > 1)
-      return cc.Fail("ImreadKernel accepts at most one input port");
+      return cc.Fail("ImageRead accepts at most one input port");
     if (source_mode_) {
       if (!cc.HasOption("path"))
-        return cc.Fail("ImreadKernel source mode requires options.path");
+        return cc.Fail("ImageRead source mode requires options.path");
       const char *path = nullptr;
       if (cc.RequireOption("path", &path) != LMFLOW_OK)
-        return cc.Fail("ImreadKernel options.path must be a string");
+        return cc.Fail("ImageRead options.path must be a string");
       if (!path || !*path)
-        return cc.Fail("ImreadKernel source path must not be empty");
+        return cc.Fail("ImageRead source path must not be empty");
       source_path_ = path;
     } else if (cc.HasOption("path")) {
-      return cc.Fail("ImreadKernel options.path is only valid in source mode "
+      return cc.Fail("ImageRead options.path is only valid in source mode "
                      "(zero input ports)");
     }
     return lmflow::Status::Ok();
@@ -44,15 +44,15 @@ public:
     const char *path = source_path_.c_str();
     if (!source_mode_) {
       LMFLOW_RET_CHECK_MSG(cc, cc.Input(0).AsStr(&path),
-                           "ImreadKernel input must be a string path");
+                           "ImageRead input must be a string path");
       if (!path || !*path)
-        return cc.Fail("ImreadKernel input path must not be empty");
+        return cc.Fail("ImageRead input path must not be empty");
     }
 
     lmflow::detail::DecodedImage image;
     std::string error;
     if (!lmflow::detail::ReadImage(path, color_order_, &image, &error)) {
-      return cc.Fail(("ImreadKernel: " + error).c_str());
+      return cc.Fail(("ImageRead: " + error).c_str());
     }
 
     int64_t shape[3]{image.height, image.width, image.channels};
@@ -78,5 +78,5 @@ private:
 } // namespace
 
 namespace {
-lmflow::KernelRegistration<ImreadKernel> g_register_ImreadKernel("ImreadKernel");
+lmflow::KernelRegistration<ImageReadKernel> g_register_ImageReadKernel("ImageRead");
 }  // namespace
