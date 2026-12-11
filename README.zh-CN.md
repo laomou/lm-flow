@@ -268,7 +268,7 @@ C/C++ 或移动端宿主不走 pip —— 直接用**头文件 + 库**。每个 
 `lmflow-<版本>-<平台>.tar.gz`(Linux x86_64/aarch64、macOS arm64、iOS arm64、Android arm64):
 
 ```text
-lmflow-v0.4.0-linux-x86_64/
+lmflow-v0.4.1-linux-x86_64/
 ├── bin/lmflow          可执行 CLI（桌面归档）
 ├── bin/kernels/       liblmflow_cpp_plugin + 可选音视频插件
 ├── include/lmflow/   flow.h · flow.hpp · flow_platform_log.hpp
