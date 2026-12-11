@@ -24,6 +24,8 @@ const FILE_SOURCE: &str = "FileSource";
 const FILE_SINK: &str = "FileSink";
 const INTERNAL_KERNEL_PREFIX: &str = "__lmflow.";
 
+mod plugin;
+
 fn is_user_visible_kernel(name: &str) -> bool {
     // Core execution primitives such as __lmflow.route and __lmflow.block use
     // this reserved namespace; they are not user-facing registered kernels.
@@ -38,11 +40,12 @@ fn help() -> &'static str {
     "lmflow - dataflow graph command-line interface\n\n\
      Commands:\n  \
        check-config <graph.yaml> [--json|--dot] [-- <key=value>...]\n      \
-           Parse, expand, and validate a graph without loading kernels or starting threads.\n  \
+           Parse, expand, and validate a graph without instantiating kernels or starting threads.\n  \
        run <graph.yaml> [--json] [-- <key=value>...]\n      \
            Build and run a self-contained graph. FileSource/FileSink read and write I64 lines.\n  \
        kernels [--json]\n      \
-           List registered kernels and their implementation language.\n\n\
+           List registered kernels and their implementation language.\n      \
+            Loads plugins from kernels/ next to the executable and LMFLOW_KERNEL_PATH.\n\n\
      Options:\n  \
        -h, --help       Show this help\n  \
        -V, --version    Show the version\n  \
@@ -76,6 +79,18 @@ fn main() -> ExitCode {
         print!("{}", help());
         return ExitCode::SUCCESS;
     }
+
+    if !matches!(args[0].as_str(), "check-config" | "run" | "kernels") {
+        eprintln!("{}", usage());
+        return ExitCode::from(2);
+    }
+    let _plugins = match plugin::load_kernel_plugins() {
+        Ok(plugins) => plugins,
+        Err(error) => {
+            eprintln!("lmflow: {error}");
+            return ExitCode::from(1);
+        }
+    };
 
     match args[0].as_str() {
         "check-config" => check_config(&args[1..]),

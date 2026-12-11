@@ -64,11 +64,84 @@ inline const char* TypeName() {
   return typeid(T).name();
 }
 
+#ifdef LMFLOW_KERNEL_PLUGIN
+/* ---------- Plugin registration queue ----------
+ * A plugin's static initializers run inside dlopen/LoadLibrary, before the host
+ * can validate its ABI. In plugin mode we therefore only record descriptors
+ * here; lmflow::RegisterKernelPlugin flushes them after the host API arrives. */
+namespace {
+namespace plugin_detail {
+struct PendingKernel {
+  const char* name;
+  const LMFlowKernelVTable* vtable;
+};
+struct PendingType {
+  uint64_t id;
+  const char* name;
+  size_t size;
+  size_t align;
+};
+
+inline std::vector<PendingKernel>& PendingKernels() {
+  static std::vector<PendingKernel> pending;
+  return pending;
+}
+inline std::vector<PendingType>& PendingTypes() {
+  static std::vector<PendingType> pending;
+  return pending;
+}
+inline std::string& PendingError() {
+  static std::string error;
+  return error;
+}
+inline std::optional<LMFlowKernelPluginApi>& ActiveApi() {
+  static std::optional<LMFlowKernelPluginApi> api;
+  return api;
+}
+inline void SetError(const char* message) {
+  if (ActiveApi() && ActiveApi()->set_error) ActiveApi()->set_error(message);
+}
+inline LMFlowStatus QueueKernel(const char* name, const LMFlowKernelVTable* vtable) {
+  try {
+    PendingKernels().push_back({name, vtable});
+    return LMFLOW_OK;
+  } catch (const std::exception& e) {
+    PendingError() = std::string("cannot queue kernel registration: ") + e.what();
+  } catch (...) {
+    PendingError() = "cannot queue kernel registration: unknown error";
+  }
+  return LMFLOW_ERR_PANIC;
+}
+inline LMFlowStatus QueueType(uint64_t id, const char* name, size_t size, size_t align) {
+  try {
+    PendingTypes().push_back({id, name, size, align});
+    return LMFLOW_OK;
+  } catch (const std::exception& e) {
+    PendingError() = std::string("cannot queue type registration: ") + e.what();
+  } catch (...) {
+    PendingError() = "cannot queue type registration: unknown error";
+  }
+  return LMFLOW_ERR_PANIC;
+}
+inline LMFlowStatus RegisterTypeDescriptor(
+    uint64_t id, const char* name, size_t size, size_t align) {
+  if (!ActiveApi()) return QueueType(id, name, size, align);
+  return ActiveApi()->register_type(id, name, size, align);
+}
+}  // namespace plugin_detail
+}  // namespace
+#endif
+
 template <typename T>
 inline LMFlowStatus RegisterType() {
+#ifdef LMFLOW_KERNEL_PLUGIN
+  return plugin_detail::RegisterTypeDescriptor(
+      TypeId<T>(), TypeName<T>(), sizeof(T), alignof(T));
+#else
   static const LMFlowStatus status =
       lmflow_register_type_descriptor(TypeId<T>(), TypeName<T>(), sizeof(T), alignof(T));
   return status;
+#endif
 }
 
 /* ---------- LMFlowBuffer 布局工具 ----------
@@ -1018,12 +1091,21 @@ struct KernelAdapter {
   namespace {                                                                            \
   struct LMFlowReg_##T {                                                                   \
     LMFlowReg_##T() {                                                                      \
-      lmflow_register_kernel_with_language(name_str, lmflow::KernelAdapter<T>::vtable(),   \
-                                           nullptr, LMFLOW_KERNEL_LANGUAGE_CPP);            \
+      LMFLOW_REGISTER_KERNEL_IMPL(T, name_str);                                            \
     }                                                                                      \
   };                                                                                     \
   static LMFlowReg_##T g_flow_reg_##T;                                                     \
   }
+
+#ifdef LMFLOW_KERNEL_PLUGIN
+#define LMFLOW_REGISTER_KERNEL_IMPL(T, name_str)                                          \
+  static_cast<void>(lmflow::plugin_detail::QueueKernel(                                    \
+      name_str, lmflow::KernelAdapter<T>::vtable()))
+#else
+#define LMFLOW_REGISTER_KERNEL_IMPL(T, name_str)                                          \
+  static_cast<void>(lmflow_register_kernel_with_language(                                 \
+      name_str, lmflow::KernelAdapter<T>::vtable(), nullptr, LMFLOW_KERNEL_LANGUAGE_CPP))
+#endif
 
 #define LMFLOW_REGISTER_KERNEL(T) LMFLOW_REGISTER_KERNEL_AS(T, #T)
 

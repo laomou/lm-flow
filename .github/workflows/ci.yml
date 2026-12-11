@@ -350,7 +350,7 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           cmake -S . -B build-windows -A x64 `
-            -DLMFLOW_BUILD_SHARED_LIBS=OFF -DLMFLOW_BUILD_KERNELS=ON
+            -DLMFLOW_BUILD_SHARED_LIBS=OFF -DLMFLOW_BUILD_KERNELS=ON -DLMFLOW_BUILD_CLI=ON
           cmake --build build-windows --config Debug --parallel
           ctest --test-dir build-windows -C Debug --output-on-failure
           cmake --build build-windows --config Release --parallel
@@ -361,6 +361,12 @@ jobs:
           }
           if (-not (Test-Path "$env:RUNNER_TEMP\lmflow-sdk\lib\lmflow_kernels.lib")) {
             throw "installed SDK is missing lib/lmflow_kernels.lib"
+          }
+          if (-not (Test-Path "$env:RUNNER_TEMP\lmflow-sdk\include\lmflow\plugin.h")) {
+            throw "installed SDK is missing include/lmflow/plugin.h"
+          }
+          if (-not (Test-Path "$env:RUNNER_TEMP\lmflow-sdk\include\lmflow\plugin.hpp")) {
+            throw "installed SDK is missing include/lmflow/plugin.hpp"
           }
 
       - name: Windows 动态完整库
@@ -469,6 +475,16 @@ jobs:
       # 原生 macOS:既验证 macOS 分支(QoS 优先级)能编,又让引擎真的在 macOS 上跑一遍
       - name: macOS 原生 core 测试
         run: cargo test --manifest-path core/Cargo.toml
+      - name: macOS CLI + kernel plugin integration
+        run: |
+          cmake -S .. -B /tmp/lmflow-macos -DCMAKE_BUILD_TYPE=Release \
+            -DLMFLOW_BUILD_SHARED_LIBS=OFF -DLMFLOW_BUILD_KERNELS=ON \
+            -DLMFLOW_BUILD_TESTS=ON -DLMFLOW_BUILD_CLI=ON
+          cmake --build /tmp/lmflow-macos --parallel
+          ctest --test-dir /tmp/lmflow-macos -R 'kernel_plugin_cli|lmflow_cli_smoke' --output-on-failure
+          cmake --install /tmp/lmflow-macos --prefix /tmp/lmflow-macos-sdk
+          test -s /tmp/lmflow-macos-sdk/include/lmflow/plugin.h
+          test -s /tmp/lmflow-macos-sdk/include/lmflow/plugin.hpp
       # iOS:交叉编译纯 Rust core + CMake C++ kernels。
       - name: 交叉编译到 iOS
         run: |

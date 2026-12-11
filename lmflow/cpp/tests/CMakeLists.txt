@@ -91,6 +91,54 @@ if(LMFLOW_BUILD_CLI)
               "-DEXAMPLE_DIR=${CMAKE_CURRENT_BINARY_DIR}/cli_example"
               -P "${CMAKE_CURRENT_SOURCE_DIR}/cli_smoke.cmake")
   set_tests_properties(lmflow_cli_smoke PROPERTIES LABELS "cli")
+
+  # Out-of-tree kernel plugins: build fixtures that resolve the host C ABI at
+  # runtime, then exercise the real CLI discovery/loading path.
+  set(_plugin_fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/plugin_fixtures")
+  file(MAKE_DIRECTORY "${_plugin_fixture_dir}")
+
+  add_library(lmflow_plugin_fixture MODULE
+    "${CMAKE_CURRENT_SOURCE_DIR}/kernels/plugin_fixture.cc")
+  set_target_properties(lmflow_plugin_fixture PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "lmflow_plugin_fixture"
+    LIBRARY_OUTPUT_DIRECTORY "${_plugin_fixture_dir}"
+    RUNTIME_OUTPUT_DIRECTORY "${_plugin_fixture_dir}")
+  target_include_directories(lmflow_plugin_fixture PRIVATE "${LMFLOW_SRC}/include")
+  add_dependencies(lmflow_plugin_fixture lmflow_cli)
+  if(WIN32)
+    target_link_libraries(lmflow_plugin_fixture PRIVATE "${_lmflow_cli_import_lib}")
+  elseif(APPLE)
+    target_link_options(lmflow_plugin_fixture PRIVATE
+      "-Wl,-undefined,dynamic_lookup")
+  endif()
+
+  add_library(lmflow_plugin_abi_mismatch MODULE
+    "${CMAKE_CURRENT_SOURCE_DIR}/kernels/plugin_abi_mismatch.cc")
+  set_target_properties(lmflow_plugin_abi_mismatch PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "lmflow_plugin_abi_mismatch"
+    LIBRARY_OUTPUT_DIRECTORY "${_plugin_fixture_dir}"
+    RUNTIME_OUTPUT_DIRECTORY "${_plugin_fixture_dir}")
+  target_include_directories(lmflow_plugin_abi_mismatch PRIVATE "${LMFLOW_SRC}/include")
+
+  add_library(lmflow_plugin_missing_symbol MODULE
+    "${CMAKE_CURRENT_SOURCE_DIR}/kernels/plugin_missing_symbol.cc")
+  set_target_properties(lmflow_plugin_missing_symbol PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "lmflow_plugin_missing_symbol"
+    LIBRARY_OUTPUT_DIRECTORY "${_plugin_fixture_dir}"
+    RUNTIME_OUTPUT_DIRECTORY "${_plugin_fixture_dir}")
+
+  add_test(NAME kernel_plugin_cli
+    COMMAND "${CMAKE_COMMAND}"
+            "-DCLI=${_lmflow_cli_binary}"
+            "-DPLUGIN=$<TARGET_FILE:lmflow_plugin_fixture>"
+            "-DMISMATCH_PLUGIN=$<TARGET_FILE:lmflow_plugin_abi_mismatch>"
+            "-DMISSING_SYMBOL_PLUGIN=$<TARGET_FILE:lmflow_plugin_missing_symbol>"
+            "-DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/plugin_cli_test"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/plugin_cli_test.cmake")
+  set_tests_properties(kernel_plugin_cli PROPERTIES LABELS "cli;plugins")
 endif()
 
 # Image I/O kernels through the real Graph/Kernel path, including Block composition.

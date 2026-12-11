@@ -355,6 +355,10 @@ the Rust-native `Mat` / `LMFlowMat` C ABI for direct buffer access. `flow_platfo
 engine logs to the platform logger (logcat / os_log / HiLog). OpenCV interop is a separate opt-in
 component under `adapters/opencv`, exposed as `<lmflow/opencv.hpp>` and the CMake target `lmflow::opencv`.
 
+Out-of-tree native kernels can be packaged as runtime plugins next to the CLI or in
+`LMFLOW_KERNEL_PATH`; see [Kernel plugins](docs/kernel-plugins.md) for discovery rules,
+the versioned ABI, and C++ authoring instructions.
+
 Mobile integration examples: [`lmflow/examples/android/hello_world`](lmflow/examples/android/hello_world) (JNI), [`lmflow/examples/ios/hello_world`](lmflow/examples/ios/hello_world) (Swift), [`lmflow/examples/harmonyos/hello_world`](lmflow/examples/harmonyos/hello_world) (NAPI).
 
 The asyncio production host example is [`lmflow/examples/python/async_pipeline`](lmflow/examples/python/async_pipeline). It demonstrates event-loop wakeups, typed output events, timeout cancellation, and graceful cleanup.

@@ -224,6 +224,12 @@ if(LMFLOW_BUILD_CLI)
       "${_lmflow_cli_profile_dir}/$<IF:${_lmflow_optimized},release,debug>/lmflow${CMAKE_EXECUTABLE_SUFFIX}")
   set(_lmflow_cli_env "CARGO_TARGET_DIR=${_lmflow_cli_target_dir}")
   set(_lmflow_cli_ffmpeg_env)
+  if(WIN32)
+    # Plugins built on Windows import the host C ABI from lmflow.exe.
+    set(_lmflow_cli_import_lib
+        "${_lmflow_cli_profile_dir}/$<IF:${_lmflow_optimized},release,debug>/lmflow_cli.lib")
+    list(APPEND _lmflow_cli_env "LMFLOW_CLI_IMPORT_LIB=${_lmflow_cli_import_lib}")
+  endif()
   set(_lmflow_cli_depends)
   if(LMFLOW_BUILD_KERNELS)
     list(APPEND _lmflow_cli_env
