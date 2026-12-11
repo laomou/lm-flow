@@ -242,6 +242,22 @@ class TYieldSource(lmflow.Kernel):
 CANCEL_STARTED = threading.Event()
 CANCEL_RELEASE = threading.Event()
 
+NUMPY_HOLD_STARTED = threading.Event()
+NUMPY_HOLD_RELEASE = threading.Event()
+
+
+@lmflow.kernel("THoldNumpyInput")
+class THoldNumpyInput(lmflow.Kernel):
+    @staticmethod
+    def get_contract(c):
+        c.input_set_any(0)
+
+    def process(self, cc):
+        packet = cc.take_input(0)
+        NUMPY_HOLD_STARTED.set()
+        NUMPY_HOLD_RELEASE.wait(timeout=5.0)
+        del packet
+
 
 @lmflow.kernel("TCancelSlow")
 class TCancelSlow(lmflow.Kernel):
@@ -1079,17 +1095,23 @@ output_ports: [out]
             g.wait_done(timeout=5.0)
 
     def test_numpy_owner_can_be_released_by_worker_thread(self):
+        NUMPY_HOLD_STARTED.clear()
+        NUMPY_HOLD_RELEASE.clear()
         with graph(
             """
 nodes:
-  - { name: sink, kernel: SinkKernel, input_ports: [in] }
+  - { name: sink, kernel: THoldNumpyInput, input_ports: [in] }
 input_ports: [in]
 """
         ) as g:
             g.start()
             src = np.arange(8, dtype=np.int16)
             g.input("in").send(src, ts=0)
-            self.assertFalse(src.flags.writeable)
+            try:
+                self.assertTrue(NUMPY_HOLD_STARTED.wait(timeout=5.0))
+                self.assertFalse(src.flags.writeable)
+            finally:
+                NUMPY_HOLD_RELEASE.set()
             g.close_all_inputs()
             g.wait_done(timeout=5.0)
             self.assertTrue(

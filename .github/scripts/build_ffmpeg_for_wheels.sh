@@ -116,6 +116,12 @@ cmake -S "$X265_DIR/source" -B x265-build \
   -DENABLE_STATIC=ON
 cmake --build x265-build --parallel "$JOBS"
 cmake --install x265-build
+if [[ "$OS" == Darwin ]]; then
+  # x265 3.6 generates pkg-config metadata from
+  # CMAKE_CXX_IMPLICIT_LINK_LIBRARIES, which can omit the macOS C++ runtime.
+  # FFmpeg probes static libraries with the C compiler, so make libc++ explicit.
+  perl -pi -e 's/^Libs\.private:.*/$& -lc++/' "$PREFIX/lib/pkgconfig/x265.pc"
+fi
 cd "$WORK_DIR"
 
 rm -rf "lame-${LAME_VERSION}"

@@ -50,13 +50,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: linux-x86_64, plugins: "OFF",  os: ubuntu-latest, target: x86_64-unknown-linux-gnu, shared: "ON", cli: "ON" }
-          - { name: linux-x86_64-ffmpeg, os: ubuntu-latest, target: x86_64-unknown-linux-gnu, apt: pkg-config libavformat-dev libavcodec-dev libavutil-dev libavdevice-dev libswresample-dev libswscale-dev, shared: "ON", cli: "ON", plugins: "ON" }
-          - { name: linux-aarch64, plugins: "OFF", os: ubuntu-latest, target: aarch64-unknown-linux-gnu, apt: gcc-aarch64-linux-gnu g++-aarch64-linux-gnu, shared: "ON", cli: "ON" }
-          - { name: macos-arm64, plugins: "OFF",   os: macos-latest,  target: aarch64-apple-darwin, shared: "ON", cli: "ON" }
-          - { name: macos-arm64-ffmpeg, os: macos-latest, target: aarch64-apple-darwin, shared: "ON", cli: "ON", plugins: "ON" }
-          - { name: ios-arm64, plugins: "OFF",     os: macos-latest,  target: aarch64-apple-ios, ios: true, shared: "OFF", cli: "OFF" }
-          - { name: android-arm64, plugins: "OFF", os: ubuntu-latest, target: aarch64-linux-android, ndk: true, shared: "OFF", cli: "OFF" }
+          - { name: linux-x86_64, plugins: "OFF",  os: ubuntu-latest, target: x86_64-unknown-linux-gnu, shared: "ON", cli: "ON", smoke: "ON" }
+          - { name: linux-x86_64-ffmpeg, os: ubuntu-latest, target: x86_64-unknown-linux-gnu, apt: pkg-config libavformat-dev libavcodec-dev libavutil-dev libavdevice-dev libswresample-dev libswscale-dev, shared: "ON", cli: "ON", plugins: "ON", smoke: "ON" }
+          - { name: linux-aarch64, plugins: "OFF", os: ubuntu-latest, target: aarch64-unknown-linux-gnu, apt: gcc-aarch64-linux-gnu g++-aarch64-linux-gnu, shared: "ON", cli: "ON", smoke: "OFF" }
+          - { name: macos-arm64, plugins: "OFF",   os: macos-latest,  target: aarch64-apple-darwin, shared: "ON", cli: "ON", smoke: "ON" }
+          - { name: macos-arm64-ffmpeg, os: macos-latest, target: aarch64-apple-darwin, shared: "ON", cli: "ON", plugins: "ON", smoke: "ON" }
+          - { name: ios-arm64, plugins: "OFF",     os: macos-latest,  target: aarch64-apple-ios, ios: true, shared: "OFF", cli: "OFF", smoke: "OFF" }
+          - { name: android-arm64, plugins: "OFF", os: ubuntu-latest, target: aarch64-linux-android, ndk: true, shared: "OFF", cli: "OFF", smoke: "OFF" }
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -115,6 +115,32 @@ jobs:
           cmake "${ARGS[@]}"
           cmake --build build-native --config Release --parallel
           cmake --install build-native --config Release --prefix sdk
+      - name: 验证 CLI 与插件包
+        # aarch64 SDK 在 x86_64 runner 上交叉编译,不能在宿主机执行;只校验归档内容。
+        if: matrix.cli == 'ON' && matrix.smoke == 'ON'
+        run: |
+          sdk/bin/lmflow --version
+          # C++ operators are supplied by the adjacent plugin pack, not linked into the CLI.
+          test -d sdk/bin/kernels
+          mv sdk/bin/kernels sdk/kernels.saved
+          BASE_JSON="$(sdk/bin/lmflow kernels --json)"
+          printf '%s\n' "$BASE_JSON" | grep -q '"name":"FileSource"'
+          printf '%s\n' "$BASE_JSON" | grep -q '"name":"FileSink"'
+          ! printf '%s\n' "$BASE_JSON" | grep -q '"name":"ScaleKernel"'
+          ! printf '%s\n' "$BASE_JSON" | grep -q '"name":"AudioCapture"'
+          mv sdk/kernels.saved sdk/bin/kernels
+          KERNELS_JSON="$(sdk/bin/lmflow kernels --json)"
+          printf '%s\n' "$KERNELS_JSON" | grep -q '"name":"ScaleKernel"'
+          for KERNEL in ImageSequenceRead ImageSequenceWrite ImageToAscii; do
+            printf '%s\n' "$KERNELS_JSON" | grep -q "\"name\":\"$KERNEL\""
+          done
+          if [ "${{ matrix.plugins }}" = "ON" ]; then
+            for KERNEL in AudioCapture AudioFileRead AudioFileWrite AudioDecode AudioEncode VideoCapture VideoFileRead VideoFileWrite VideoDecode VideoEncode MediaMux; do
+              printf '%s\n' "$KERNELS_JSON" | grep -q "\"name\":\"$KERNEL\""
+            done
+          else
+            ! printf '%s\n' "$KERNELS_JSON" | grep -q '"name":"AudioCapture"'
+          fi
       - name: 打包 SDK
         run: |
           VER="${{ github.ref_name }}"
@@ -130,27 +156,7 @@ jobs:
           fi
           if [ "${{ matrix.cli }}" = "ON" ]; then
             test -x "$PKG/bin/lmflow"
-            "$PKG/bin/lmflow" --version
-            # C++ operators are supplied by the adjacent plugin pack, not linked into the CLI.
-            mv "$PKG/bin/kernels" "$PKG/kernels.saved"
-            BASE_JSON="$("$PKG/bin/lmflow" kernels --json)"
-            printf '%s\n' "$BASE_JSON" | grep -q '"name":"FileSource"'
-            printf '%s\n' "$BASE_JSON" | grep -q '"name":"FileSink"'
-            ! printf '%s\n' "$BASE_JSON" | grep -q '"name":"ScaleKernel"'
-            ! printf '%s\n' "$BASE_JSON" | grep -q '"name":"AudioCapture"'
-            mv "$PKG/kernels.saved" "$PKG/bin/kernels"
-            KERNELS_JSON="$("$PKG/bin/lmflow" kernels --json)"
-            printf '%s\n' "$KERNELS_JSON" | grep -q '"name":"ScaleKernel"'
-            for KERNEL in ImageSequenceRead ImageSequenceWrite ImageToAscii; do
-              printf '%s\n' "$KERNELS_JSON" | grep -q "\"name\":\"$KERNEL\""
-            done
-            if [ "${{ matrix.plugins }}" = "ON" ]; then
-              for KERNEL in AudioCapture AudioFileRead AudioFileWrite AudioDecode AudioEncode VideoCapture VideoFileRead VideoFileWrite VideoDecode VideoEncode MediaMux; do
-                printf '%s\n' "$KERNELS_JSON" | grep -q "\"name\":\"$KERNEL\""
-              done
-            else
-              ! printf '%s\n' "$KERNELS_JSON" | grep -q '"name":"AudioCapture"'
-            fi
+            test -d "$PKG/bin/kernels"
           else
             test ! -e "$PKG/bin/lmflow"
           fi
