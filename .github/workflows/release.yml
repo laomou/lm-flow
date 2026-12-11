@@ -30,6 +30,13 @@ jobs:
       # Linux 的 Rust 在 manylinux 容器内由 cibuildwheel 的 before-all 装;
       # macOS 直接在 runner 上装,给主机侧也备一份(host 工具没用到但无害)。
       - uses: dtolnay/rust-toolchain@stable
+      - name: Package corresponding FFmpeg sources
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p wheelhouse
+          LMFLOW_FFMPEG_BUILD_DIR="$RUNNER_TEMP/lmflow-ffmpeg-sources" \
+          LMFLOW_FFMPEG_SOURCE_ARCHIVE="$PWD/wheelhouse/lmflow-ffmpeg-sources.tar.gz" \
+            bash .github/scripts/build_ffmpeg_for_wheels.sh --source-only
       - name: 构建 wheel(cibuildwheel:含 Rust 引擎 + pybind11 扩展)
         # 钉在 3.4.1:这是最后一个能构建 cp38 的 cibuildwheel(4.0 起移除了 cp38,
         # 因为 3.8 已 EOL)。本包最低支持 Python 3.8,故不能升到 4.x。
@@ -40,6 +47,11 @@ jobs:
         with:
           name: wheels-${{ matrix.os }}
           path: ./wheelhouse/*.whl
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Linux'
+        with:
+          name: ffmpeg-wheel-sources
+          path: ./wheelhouse/lmflow-ffmpeg-sources.tar.gz
 
   # 原生 SDK:头文件 + 编译好的库(.a 静态 / .so|.dylib 动态)。
   # 这才是 C/C++/移动端宿主真正要的产物 —— 直接 include flow.h、链 liblmflow。
@@ -159,16 +171,22 @@ jobs:
           name: sdk-${{ matrix.name }}
           path: "*.tar.gz"
 
-  # 打 tag 时:把原生 SDK 压缩包挂到 GitHub Release(源码 zip 由 GitHub 自动附带)。
+  # 打 tag 时:把原生 SDK 与 wheel 的 FFmpeg 对应源码挂到 GitHub Release。
   github-release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [native]
+    needs: [native, wheels]
     runs-on: ubuntu-latest
     permissions:
       contents: write        # 创建/更新 Release 并上传资产
     steps:
       - uses: actions/download-artifact@v8
-        with: { path: assets, merge-multiple: true }
+        with:
+          path: assets
+          pattern: |
+            sdk-*
+            wheels-*
+            ffmpeg-wheel-sources
+          merge-multiple: true
       - uses: softprops/action-gh-release@v3.0.2
         with:
           files: assets/*

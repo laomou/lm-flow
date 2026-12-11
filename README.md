@@ -151,13 +151,24 @@ print(out.next(timeout=5.0).as_int())   # 42
 g.close_all_inputs(); g.wait_done(timeout=5.0)
 ```
 
+Linux/macOS wheels also include all ten FFmpeg audio/video C++ kernels (`AudioCapture`,
+`AudioFileRead`, `AudioFileWrite`, `AudioDecode`, `AudioEncode`, `VideoCapture`,
+`VideoFileRead`, `VideoFileWrite`, `VideoDecode`, and `VideoEncode`). Their shared FFmpeg
+runtime is bundled into the wheel, so **no system FFmpeg installation is required**.
+Use `lmflow.has_ffmpeg_kernels()` to check availability; Windows wheels currently ship
+only the base/image kernels. Capture inputs depend on OS devices/drivers (ALSA/V4L2 on
+Linux, AVFoundation on macOS). The bundled FFmpeg build includes GPL components
+(x264/x265), so the combined runtime is GPL-3.0-or-later; see
+`third_party/ffmpeg-wheel/README.md` for license and source information.
+See `lmflow/examples/ffmpeg/` for graph examples.
+
 Python kernel-side APIs are declared in `lmflow/python/lmflow/__init__.pyi`,
 so IDEs and type checkers can discover `Context.side_packet`,
 `Context.input_timestamp`, `Packet.timestamp`, and the other pybind11 methods.
 For `DelegatingExecutor` event-loop hosts, `Graph.pump_steps(max_steps)` provides
 a bounded alternative to repeatedly calling `Graph.pump_step()`.
 
-> Only prebuilt wheels are published — if no wheel matches your platform, `pip install` fails rather than compiling on your machine. To build locally instead, clone with submodules and build the wheel from source (needs a Rust toolchain + CMake):
+> Only prebuilt wheels are published — if no wheel matches your platform, `pip install` fails rather than compiling on your machine. To build locally instead, clone with submodules and build the wheel from source (needs a Rust toolchain, CMake, and FFmpeg development libraries on Linux/macOS):
 >
 > ```bash
 > git clone --recursive https://github.com/laomou/lm-flow

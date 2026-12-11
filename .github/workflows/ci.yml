@@ -287,6 +287,12 @@ jobs:
           python-version: '${{ matrix.python-version }}'
           cache: pip
           cache-dependency-path: pyproject.toml
+      # Linux wheels/pip builds enable the FFmpeg kernels through the scikit-build override.
+      - name: Install FFmpeg development libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libavformat-dev libavcodec-dev \
+            libavutil-dev libavdevice-dev libswresample-dev libswscale-dev
       - name: pip install(scikit-build-core → CMake → 引擎 + pybind11 扩展)
         run: python -m pip install -v .
       - name: Python 测试套件
@@ -513,7 +519,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: ./.github/actions/rust-cache
       - uses: ./.github/actions/cache-apt-pkgs
-        with: { packages: libopencv-dev, key: opencv }
+        with:
+          packages: libopencv-dev pkg-config libavformat-dev libavcodec-dev libavutil-dev libavdevice-dev libswresample-dev libswscale-dev
+          key: opencv-ffmpeg
       - name: 构建并测试 OpenCV adapter
         run: |
           cmake -S . -B build-opencv -DCMAKE_BUILD_TYPE=Release \

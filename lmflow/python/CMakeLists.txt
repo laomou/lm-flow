@@ -34,6 +34,10 @@ else()
 endif()
 add_dependencies(_lmflow flow_engine)  # cargo 先出库再链
 
+if(LMFLOW_BUILD_FFMPEG_KERNELS)
+  target_compile_definitions(_lmflow PRIVATE LMFLOW_WITH_FFMPEG_KERNELS)
+endif()
+
 if(LMFLOW_WITH_CV_TEST)
   target_compile_definitions(_lmflow PRIVATE LMFLOW_WITH_CV_TEST)
   target_include_directories(_lmflow PRIVATE "${LMFLOW_SRC}/cpp/tests")
