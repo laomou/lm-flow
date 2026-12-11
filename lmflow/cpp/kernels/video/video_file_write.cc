@@ -2,7 +2,12 @@
 #include <fstream>
 #include <string>
 
+
+#ifdef LMFLOW_KERNEL_PLUGIN
+#include "lmflow/plugin.hpp"
+#else
 #include "lmflow/flow.hpp"
+#endif
 
 namespace {
 class VideoFileWriteKernel : public lmflow::Kernel {

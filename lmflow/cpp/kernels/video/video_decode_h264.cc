@@ -2,7 +2,6 @@
 #include <vector>
 
 #include "ffmpeg/video_ffmpeg.hpp"
-#include "lmflow/flow.hpp"
 
 namespace {
 class VideoDecodeH264Kernel : public lmflow::Kernel {

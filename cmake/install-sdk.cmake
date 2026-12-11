@@ -33,6 +33,12 @@ if(LMFLOW_BUILD_CLI)
       RENAME "lmflow${CMAKE_EXECUTABLE_SUFFIX}")
 endif()
 
+if(LMFLOW_BUILD_FFMPEG_PLUGINS)
+  install(TARGETS lmflow_audio_plugin lmflow_video_plugin
+      RUNTIME DESTINATION bin/kernels
+      LIBRARY DESTINATION bin/kernels)
+endif()
+
 include(CMakePackageConfigHelpers)
 configure_package_config_file(
     "${LMFLOW_ROOT}/cmake/lmflowConfig.cmake.in"

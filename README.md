@@ -270,7 +270,7 @@ lmflow-v0.4.0-linux-x86_64/
 └── lib/       liblmflow_core.a · liblmflow_kernels.a · liblmflow.so
 ```
 
-Desktop FFmpeg variants are published as `lmflow-<version>-linux-x86_64-ffmpeg.tar.gz` and `lmflow-<version>-macos-arm64-ffmpeg.tar.gz`. They include all 12 audio/video kernels but do not bundle FFmpeg; the target machine still needs the FFmpeg 5.1+ shared libraries (for example, `sudo apt install ffmpeg` on Debian/Ubuntu or `brew install ffmpeg` on macOS).
+Desktop FFmpeg variants are published as `lmflow-<version>-linux-x86_64-ffmpeg.tar.gz` and `lmflow-<version>-macos-arm64-ffmpeg.tar.gz`. They keep `bin/lmflow` FFmpeg-free and install all 12 audio/video kernels as plugins under `bin/kernels/`; keep that directory beside the executable. The archives do not bundle FFmpeg; the target machine still needs the FFmpeg 5.1+ shared libraries (for example, `sudo apt install ffmpeg` on Debian/Ubuntu or `brew install ffmpeg` on macOS).
 
 iOS and Android archives contain the SDK libraries but do not ship the desktop CLI.
 
@@ -319,7 +319,10 @@ The main build switches are:
 - `LMFLOW_BUILD_KERNELS=ON` (default): include the 23 bundled C++ kernels in `lmflow::lmflow`.
 - `LMFLOW_BUILD_KERNELS=OFF`: build a pure Rust engine only, without bundled C++ kernels.
 - `LMFLOW_BUILD_CLI=ON`: build and install `bin/lmflow`; with kernels enabled, the CLI discovers and runs the bundled C++ kernels.
-- `LMFLOW_BUILD_FFMPEG_KERNELS=ON` (default: `OFF`): build the optional `audio/` and `video/` C++ kernels. FFmpeg 5.1+ is an external target-platform dependency discovered with `pkg-config`; install the FFmpeg development packages (including `libavdevice`) before enabling this option. See [the FFmpeg examples](lmflow/examples/ffmpeg/README.md) for audio/video graphs and platform notes.
+- `LMFLOW_BUILD_FFMPEG_KERNELS=ON` (default: `OFF`): statically build the optional `audio/` and `video/` C++ kernels into the bundled kernel archive.
+- `LMFLOW_BUILD_FFMPEG_PLUGINS=ON` (default: `OFF`): build those kernels as audio/video plugins under `bin/kernels/`, keeping the CLI FFmpeg-free. Requires `LMFLOW_BUILD_KERNELS=ON` and `LMFLOW_BUILD_CLI=ON`; mutually exclusive with `LMFLOW_BUILD_FFMPEG_KERNELS`.
+
+FFmpeg 5.1+ is an external target-platform dependency discovered with `pkg-config`; install the FFmpeg development packages (including `libavdevice`) before enabling either option. See [the FFmpeg examples](lmflow/examples/ffmpeg/README.md) for plugin packaging, audio/video graphs, and platform notes.
 
 Consumers choose the desired boundary:
 

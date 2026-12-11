@@ -17,14 +17,45 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release \
 cmake --build build
 ```
 
-The default `LMFLOW_BUILD_FFMPEG_KERNELS=OFF` build remains FFmpeg-free.
+The default `LMFLOW_BUILD_FFMPEG_KERNELS=OFF` and
+`LMFLOW_BUILD_FFMPEG_PLUGINS=OFF` build remains FFmpeg-free.
+
+### Recommended: FFmpeg plugin pack
+
+Build the media operators as separate loadable plugins while keeping the CLI
+itself FFmpeg-free:
+
+```bash
+cmake -B build-plugins -DCMAKE_BUILD_TYPE=Release \
+  -DLMFLOW_BUILD_KERNELS=ON -DLMFLOW_BUILD_FFMPEG_PLUGINS=ON \
+  -DLMFLOW_BUILD_CLI=ON
+cmake --build build-plugins
+cmake --install build-plugins --prefix /opt/lmflow
+/opt/lmflow/bin/lmflow kernels --json
+```
+
+This installs `liblmflow_audio_plugin.so` (or `.dylib`) and
+`liblmflow_video_plugin.so` under `bin/kernels/`. The CLI discovers them next to
+the executable. `LMFLOW_BUILD_FFMPEG_PLUGINS` requires `LMFLOW_BUILD_KERNELS=ON`
+and `LMFLOW_BUILD_CLI=ON`, and is mutually exclusive with
+`LMFLOW_BUILD_FFMPEG_KERNELS`. The static FFmpeg mode remains available for
+hosts that link the bundled kernel archive directly.
+
+The test build adds `ffmpeg_graph_test`, `ffmpeg_plugin_fixture`, and
+`ffmpeg_plugin_cli`; the latter runs real WAV/MP3 and H.264/H.265 conversions
+through the installed-layout CLI and plugin pack:
+
+```bash
+ctest --test-dir build-plugins -R 'ffmpeg_(graph_test|plugin_fixture|plugin_cli)' --output-on-failure
+```
 
 ## Release binaries and runtime dependencies
 
 GitHub Releases provide `lmflow-<version>-linux-x86_64-ffmpeg.tar.gz` and
 `lmflow-<version>-macos-arm64-ffmpeg.tar.gz` desktop SDK archives with all 12
-audio/video kernels registered in `bin/lmflow`. The archives do not bundle
-FFmpeg. Install the FFmpeg 5.1+ runtime shared libraries on the target machine:
+audio/video kernels in the plugin pack under `bin/kernels/`, not statically in
+`bin/lmflow`. Keep that directory beside the executable when copying or moving the
+archive. The archives do not bundle FFmpeg. Install the FFmpeg 5.1+ runtime shared libraries on the target machine:
 
 ```bash
 # Debian/Ubuntu

@@ -179,12 +179,43 @@ add_test(NAME image_io_graph_test COMMAND image_io_graph_test)
 
 # Optional FFmpeg audio/video kernels: exercise real encode/decode graphs without
 # requiring the ffmpeg executable or external media fixtures.
-if(LMFLOW_BUILD_FFMPEG_KERNELS)
+if(LMFLOW_BUILD_FFMPEG_KERNELS OR LMFLOW_BUILD_FFMPEG_PLUGINS)
   add_executable(ffmpeg_graph_test ffmpeg_graph_test.cc)
   target_include_directories(ffmpeg_graph_test PRIVATE
     "${LMFLOW_SRC}/include" "${LMFLOW_SRC}/cpp/kernels")
-  target_link_libraries(ffmpeg_graph_test PRIVATE lmflow::lmflow PkgConfig::FFMPEG)
+  if(LMFLOW_BUILD_FFMPEG_PLUGINS)
+    # Plugin mode keeps the wrappers out of the static archive. Compile them
+    # into this codec test only, with normal direct registration.
+    file(GLOB _ffmpeg_test_sources CONFIGURE_DEPENDS
+         "${LMFLOW_SRC}/cpp/kernels/audio/*.cc"
+         "${LMFLOW_SRC}/cpp/kernels/video/*.cc")
+    target_sources(ffmpeg_graph_test PRIVATE
+      ${_ffmpeg_test_sources} "${LMFLOW_SRC}/cpp/abi_assert.cc")
+    target_link_libraries(ffmpeg_graph_test PRIVATE lmflow::core PkgConfig::FFMPEG)
+  else()
+    target_link_libraries(ffmpeg_graph_test PRIVATE lmflow::lmflow PkgConfig::FFMPEG)
+  endif()
   add_dependencies(ffmpeg_graph_test flow_engine)
   add_test(NAME ffmpeg_graph_test COMMAND ffmpeg_graph_test)
   set_tests_properties(ffmpeg_graph_test PROPERTIES LABELS "ffmpeg")
+
+  if(LMFLOW_BUILD_FFMPEG_PLUGINS)
+    set(_ffmpeg_fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/ffmpeg_plugin_media")
+    add_test(NAME ffmpeg_plugin_fixture
+      COMMAND ffmpeg_graph_test --fixture-wav
+              "${_ffmpeg_fixture_dir}/input.wav")
+    set_tests_properties(ffmpeg_plugin_fixture PROPERTIES
+      LABELS "ffmpeg;plugins" FIXTURES_SETUP ffmpeg_plugin_media)
+    add_test(NAME ffmpeg_plugin_cli
+      COMMAND "${CMAKE_COMMAND}"
+              "-DCLI=${_lmflow_cli_binary}"
+              "-DCLI_NAME=lmflow${CMAKE_EXECUTABLE_SUFFIX}"
+              "-DAUDIO_PLUGIN=$<TARGET_FILE:lmflow_audio_plugin>"
+              "-DVIDEO_PLUGIN=$<TARGET_FILE:lmflow_video_plugin>"
+              "-DWAV=${_ffmpeg_fixture_dir}/input.wav"
+              "-DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/ffmpeg_plugin_cli"
+              -P "${CMAKE_CURRENT_SOURCE_DIR}/ffmpeg_plugin_cli_test.cmake")
+    set_tests_properties(ffmpeg_plugin_cli PROPERTIES
+      LABELS "ffmpeg;cli;plugins" FIXTURES_REQUIRED ffmpeg_plugin_media)
+  endif()
 endif()

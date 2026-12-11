@@ -2,7 +2,6 @@
 #include <vector>
 
 #include "ffmpeg/ffmpeg_common.hpp"
-#include "lmflow/flow.hpp"
 
 namespace {
 class VideoFileReadKernel : public lmflow::Kernel {

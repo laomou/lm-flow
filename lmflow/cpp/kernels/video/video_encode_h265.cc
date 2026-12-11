@@ -3,7 +3,6 @@
 #include <vector>
 
 #include "ffmpeg/video_ffmpeg.hpp"
-#include "lmflow/flow.hpp"
 
 namespace {
 class VideoEncodeH265Kernel : public lmflow::Kernel {

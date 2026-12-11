@@ -4,7 +4,6 @@
 #include <string>
 
 #include "ffmpeg/video_ffmpeg.hpp"
-#include "lmflow/flow.hpp"
 
 namespace {
 class VideoCaptureKernel : public lmflow::Kernel {

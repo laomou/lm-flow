@@ -2,7 +2,6 @@
 #include <vector>
 
 #include "ffmpeg/audio_ffmpeg.hpp"
-#include "lmflow/flow.hpp"
 
 namespace {
 class AudioDecodeKernel : public lmflow::Kernel {
