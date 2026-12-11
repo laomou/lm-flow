@@ -106,11 +106,17 @@ tar -xzf x265-3.6.tar.gz
 perl -0pi -e \
   's/if\(POLICY CMP0025\)\n.*?endif\(\)\n//s; s/if\(POLICY CMP0054\)\n.*?endif\(\)\n//s; s/cmake_minimum_required \(VERSION 2\.8\.8\)/cmake_minimum_required (VERSION 3.5)/' \
   "$X265_DIR/source/CMakeLists.txt"
+X265_ASSEMBLY=ON
+if [[ "$OS" == Darwin && "$(uname -m)" == arm64 ]]; then
+  # x265 3.5 emits references to ARM NEON primitives that its Apple Silicon
+  # build does not include in the static archive. Use portable C++ for wheels.
+  X265_ASSEMBLY=OFF
+fi
 cmake -S "$X265_DIR/source" -B x265-build \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$PREFIX" \
   -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-  -DENABLE_ASSEMBLY=ON \
+  -DENABLE_ASSEMBLY="$X265_ASSEMBLY" \
   -DENABLE_CLI=OFF \
   -DENABLE_SHARED=OFF \
   -DENABLE_STATIC=ON

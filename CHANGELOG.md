@@ -59,6 +59,10 @@ development libraries; the native CMake build does not vendor or download FFmpeg
   through `avcodec_get_supported_config()` on FFmpeg 7.1+, avoiding the removed
   `AVCodec::sample_fmts` field while retaining compatibility with FFmpeg 5.1–7.0.
 
+- **macOS Apple Silicon wheel dependency build.** Disable x265 assembly when building
+  the FFmpeg test dependency because the pinned x265 archive references NEON primitives
+  that are absent from its Apple Silicon static library.
+
 ## [0.4.0] — 2026-12-10
 
 ### Changed

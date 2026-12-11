@@ -39,6 +39,7 @@ LMFLOW_FFMPEG_RUNTIME_DECLARE(av_opt_set)
 LMFLOW_FFMPEG_RUNTIME_DECLARE(av_packet_alloc)
 LMFLOW_FFMPEG_RUNTIME_DECLARE(av_packet_free)
 LMFLOW_FFMPEG_RUNTIME_DECLARE(av_packet_rescale_ts)
+LMFLOW_FFMPEG_RUNTIME_DECLARE(av_packet_unref)
 LMFLOW_FFMPEG_RUNTIME_DECLARE(av_rescale_q)
 LMFLOW_FFMPEG_RUNTIME_DECLARE(av_rescale_q_rnd)
 LMFLOW_FFMPEG_RUNTIME_DECLARE(av_rescale_rnd)
@@ -122,6 +123,7 @@ const char* LastError();
 #define av_packet_alloc lmflow::ffmpeg_runtime::av_packet_alloc
 #define av_packet_free lmflow::ffmpeg_runtime::av_packet_free
 #define av_packet_rescale_ts lmflow::ffmpeg_runtime::av_packet_rescale_ts
+#define av_packet_unref lmflow::ffmpeg_runtime::av_packet_unref
 #define av_rescale_q lmflow::ffmpeg_runtime::av_rescale_q
 #define av_rescale_q_rnd lmflow::ffmpeg_runtime::av_rescale_q_rnd
 #define av_rescale_rnd lmflow::ffmpeg_runtime::av_rescale_rnd

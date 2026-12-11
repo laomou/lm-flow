@@ -188,6 +188,7 @@ bool LoadLocked() {
         LMFLOW_FFMPEG_RUNTIME_RESOLVE(av_packet_alloc)
         LMFLOW_FFMPEG_RUNTIME_RESOLVE(av_packet_free)
         LMFLOW_FFMPEG_RUNTIME_RESOLVE(av_packet_rescale_ts)
+        LMFLOW_FFMPEG_RUNTIME_RESOLVE(av_packet_unref)
         LMFLOW_FFMPEG_RUNTIME_RESOLVE(avcodec_alloc_context3)
         LMFLOW_FFMPEG_RUNTIME_RESOLVE(avcodec_find_decoder)
         LMFLOW_FFMPEG_RUNTIME_RESOLVE(avcodec_find_encoder)
