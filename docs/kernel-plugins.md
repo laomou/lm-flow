@@ -78,6 +78,10 @@ For an installed SDK, add its `include/` directory to the plugin target's includ
 the engine or bundled kernel archive into the plugin: kernel and packet registrations must go
 through the host callbacks.
 
+`flow.hpp` hides the per-plugin registration queue and API state from dynamic symbol lookup. This keeps
+independent plugins from sharing inline function-local state through ELF symbol interposition. Keep those
+internals hidden when applying custom visibility flags; only the two C entry points need default visibility.
+
 ### Platform link requirements
 
 The CLI exports the `lmflow_*` C ABI from its executable. Plugins must leave those symbols
@@ -125,4 +129,5 @@ ctest --test-dir build -R kernel_plugin_cli --output-on-failure
 
 The integration test builds real shared-library fixtures and covers default discovery,
 `LMFLOW_KERNEL_PATH`, working-directory exclusion, canonical-path deduplication, graph execution,
-custom C++ packet types, ABI mismatch, missing entry points, and duplicate registration.
+custom C++ packet types, independent plugins loaded together, ABI mismatch, missing entry points, and
+duplicate registration.

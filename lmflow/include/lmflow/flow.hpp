@@ -69,7 +69,12 @@ inline const char* TypeName() {
  * A plugin's static initializers run inside dlopen/LoadLibrary, before the host
  * can validate its ABI. In plugin mode we therefore only record descriptors
  * here; lmflow::RegisterKernelPlugin flushes them after the host API arrives. */
-namespace plugin_detail {
+#if defined(__GNUC__) || defined(__clang__)
+#define LMFLOW_PLUGIN_DETAIL_VISIBILITY __attribute__((visibility("hidden")))
+#else
+#define LMFLOW_PLUGIN_DETAIL_VISIBILITY
+#endif
+namespace LMFLOW_PLUGIN_DETAIL_VISIBILITY plugin_detail {
 struct PendingKernel {
   const char* name;
   const LMFlowKernelVTable* vtable;
@@ -128,6 +133,7 @@ inline LMFlowStatus RegisterTypeDescriptor(
   return ActiveApi()->register_type(id, name, size, align);
 }
 }  // namespace plugin_detail
+#undef LMFLOW_PLUGIN_DETAIL_VISIBILITY
 #endif
 
 template <typename T>

@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.18)
 
-if(NOT DEFINED CLI OR NOT DEFINED PLUGIN OR NOT DEFINED MISMATCH_PLUGIN
+if(NOT DEFINED CLI OR NOT DEFINED PLUGIN OR NOT DEFINED OTHER_PLUGIN
+   OR NOT DEFINED MISMATCH_PLUGIN
    OR NOT DEFINED MISSING_SYMBOL_PLUGIN OR NOT DEFINED TEST_DIR)
   message(FATAL_ERROR "plugin CLI test requires CLI and plugin fixture paths")
 endif()
@@ -26,9 +27,11 @@ file(COPY "${CLI}" DESTINATION "${_cwd_bin}")
 file(COPY "${CLI}" DESTINATION "${_failure_bin}")
 
 get_filename_component(_plugin_name "${PLUGIN}" NAME)
+get_filename_component(_other_name "${OTHER_PLUGIN}" NAME)
 get_filename_component(_mismatch_name "${MISMATCH_PLUGIN}" NAME)
 get_filename_component(_missing_symbol_name "${MISSING_SYMBOL_PLUGIN}" NAME)
 file(COPY "${PLUGIN}" DESTINATION "${_default_bin}/kernels")
+file(COPY "${OTHER_PLUGIN}" DESTINATION "${_default_bin}/kernels")
 file(COPY "${PLUGIN}" DESTINATION "${_plugin_dir}")
 file(COPY "${MISMATCH_PLUGIN}" DESTINATION "${_mismatch_dir}")
 file(COPY "${MISSING_SYMBOL_PLUGIN}" DESTINATION "${_missing_symbol_dir}")
@@ -47,9 +50,14 @@ nodes:
     input_ports: [values]
     output_ports: [scaled]
     options: {delta: 10}
+  - name: other
+    kernel: PluginOther
+    input_ports: [scaled]
+    output_ports: [result]
+    options: {delta: 100}
   - name: sink
     kernel: FileSink
-    input_ports: [scaled]
+    input_ports: [result]
     options: {path: output.txt}
 ]=])
 file(WRITE "${_work}/typed.yaml" [=[
@@ -96,7 +104,7 @@ endfunction()
 
 # Default discovery: kernels/ next to the executable.
 _expect_success("${_default_bin}/${_cli_name}" "${_work}" _out _err kernels --json)
-foreach(_name PluginScale PluginTypedSource PluginTypedSink PluginExtraSource)
+foreach(_name PluginScale PluginOther PluginTypedSource PluginTypedSink PluginExtraSource)
   string(FIND "${_out}" "\"${_name}\"" _position)
   if(_position EQUAL -1)
     message(FATAL_ERROR "default discovery did not list ${_name}: ${_out}${_err}")
@@ -115,12 +123,16 @@ endif()
 _expect_success("${_default_bin}/${_cli_name}" "${_work}" _out _err
                 run "${_work}/scale.yaml" --json)
 file(READ "${_work}/output.txt" _output)
-if(NOT _output STREQUAL "11\n12\n13\n")
+if(NOT _output STREQUAL "111\n112\n113\n")
   message(FATAL_ERROR "PluginScale produced '${_output}'")
 endif()
 string(FIND "${_out}" "plugin.scaled\":3" _position)
 if(_position EQUAL -1)
   message(FATAL_ERROR "PluginScale counter missing: ${_out}${_err}")
+endif()
+string(FIND "${_out}" "plugin.other_values\":3" _position)
+if(_position EQUAL -1)
+  message(FATAL_ERROR "PluginOther counter missing: ${_out}${_err}")
 endif()
 
 # Custom C++ types cross the plugin/host boundary through the C ABI.
