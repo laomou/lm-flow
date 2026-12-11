@@ -151,7 +151,12 @@ else
   DEVICE_ARGS+=(--enable-alsa --enable-indev=alsa --enable-indev=v4l2)
 fi
 
-PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:${PKG_CONFIG_PATH:-}" \
+echo "--- x265.pc ---"
+cat "$PREFIX/lib/pkgconfig/x265.pc"
+echo "--- pkg-config x265 ---"
+PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:${PKG_CONFIG_PATH:-}" pkg-config --cflags --libs --static x265
+
+if ! PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:${PKG_CONFIG_PATH:-}" \
 ./configure \
   --prefix="$PREFIX" \
   --pkg-config-flags=--static \
@@ -183,6 +188,11 @@ PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:${PKG_CONFIG_PATH:-}" \
   --enable-parser=h264,hevc,mpegaudio \
   --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb \
   "${DEVICE_ARGS[@]}"
+then
+  echo "FFmpeg configure failed; x265 probe details:" >&2
+  tail -n 160 ffbuild/config.log >&2 || true
+  exit 1
+fi
 make -j"$JOBS"
 make install
 

@@ -1,0 +1,13 @@
+name: debug-macos-wheel
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  macos-wheel:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+        with: { submodules: recursive }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: pypa/cibuildwheel@v3.4.1
