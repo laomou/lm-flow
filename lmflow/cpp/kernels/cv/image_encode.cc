@@ -7,7 +7,7 @@
 #include "../kernel_api.hpp"
 
 namespace {
-class ImencodeKernel : public lmflow::Kernel {
+class ImageEncodeKernel : public lmflow::Kernel {
 public:
   static void GetContract(lmflow::Contract &c) {
     c.InputSetBuiltin(0, LMFLOW_TYPE_BUFFER);
@@ -41,19 +41,19 @@ public:
     const auto &packet = cc.Input(0);
     LMFlowBuffer buffer{};
     LMFLOW_RET_CHECK_MSG(cc, packet.AsBuffer(&buffer),
-                         "ImencodeKernel input must be a BUFFER packet");
+                         "ImageEncode input must be a BUFFER packet");
     lmflow::detail::ImageShape shape;
     std::vector<uint8_t> pixels;
     std::string error;
     if (!lmflow::detail::ReadImageBuffer(buffer, &shape, &pixels, &error)) {
-      return cc.Fail(("ImencodeKernel: " + error).c_str());
+      return cc.Fail(("ImageEncode: " + error).c_str());
     }
     std::vector<uint8_t> encoded;
     if (!lmflow::detail::EncodeImage(pixels.data(), shape.width, shape.height,
                                      shape.channels, color_order_,
                                      static_cast<int>(quality_), format_,
                                      &encoded, &error)) {
-      return cc.Fail(("ImencodeKernel: " + error).c_str());
+      return cc.Fail(("ImageEncode: " + error).c_str());
     }
 
     cc.CounterAdd("images_encoded");
@@ -70,5 +70,5 @@ private:
 } // namespace
 
 namespace {
-lmflow::KernelRegistration<ImencodeKernel> g_register_ImencodeKernel("ImencodeKernel");
+lmflow::KernelRegistration<ImageEncodeKernel> g_register_ImageEncodeKernel("ImageEncode");
 }  // namespace

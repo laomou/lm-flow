@@ -1249,14 +1249,15 @@ cc.Emit(0, std::move(p).At(cc.InputTimestamp()));
 
 ## The bundled C++ kernels
 
-Available automatically when the bundled kernels component is linked. The default registered names
-carry the `Kernel` suffix; optional FFmpeg audio/video kernels use the exact names listed below.
+Available automatically when the bundled kernels component is linked. Most default registered
+names carry the `Kernel` suffix; image I/O and optional FFmpeg audio/video kernels use the exact
+names listed below.
 DOT output displays the implementation language separately, so kernel names remain language-neutral.
 
 `PassThroughKernel`, `ScaleKernel`, `SumKernel`, `SplitKernel`, `ZipKernel`, `FilterKernel`,
 `SinkKernel`, `InvertKernel`, `MuxKernel`, `RangeSourceKernel`, `CastKernel`, `AffineKernel`,
-`ClampKernel`, `ReduceKernel`, `AddScalarKernel`, `MultiplyScalarKernel`, `ImreadKernel`,
-`ImwriteKernel`, `ImencodeKernel`, `ImdecodeKernel`, `ResizeKernel`, `CropKernel`, `FlipKernel`.
+`ClampKernel`, `ReduceKernel`, `AddScalarKernel`, `MultiplyScalarKernel`, `ImageRead`,
+`ImageWrite`, `ImageEncode`, `ImageDecode`, `ResizeKernel`, `CropKernel`, `FlipKernel`.
 
 `FeedbackAddKernel`, `BatchSumKernel`, and `StringifyKernel` are test/example kernels under
 `lmflow/cpp/tests/kernels/`; they are deliberately not part of the default registry.
@@ -1307,22 +1308,22 @@ preserve the input timestamp; source nodes receive an engine-assigned timestamp.
 
 | Kernel | Input → output | Options |
 | --- | --- | --- |
-| `ImreadKernel` | source (`0` inputs + `path`) or `STRING` path → `BUFFER` | source mode requires `path`; `color_order: rgb|bgr` (default `rgb`) |
-| `ImwriteKernel` | `BUFFER` → same `BUFFER` | required `path` ending in `.png`, `.jpg`, or `.jpeg`; `color_order`; `quality: 1..100` |
-| `ImencodeKernel` | `BUFFER` → `BYTES` | required `format: png|jpg|jpeg`; `color_order`; `quality` |
-| `ImdecodeKernel` | `BYTES` → `BUFFER` | `color_order` |
+| `ImageRead` | source (`0` inputs + `path`) or `STRING` path → `BUFFER` | source mode requires `path`; `color_order: rgb|bgr` (default `rgb`) |
+| `ImageWrite` | `BUFFER` → same `BUFFER` | required `path` ending in `.png`, `.jpg`, or `.jpeg`; `color_order`; `quality: 1..100` |
+| `ImageEncode` | `BUFFER` → `BYTES` | required `format: png|jpg|jpeg`; `color_order`; `quality` |
+| `ImageDecode` | `BYTES` → `BUFFER` | `color_order` |
 | `ResizeKernel` | `BUFFER` → `BUFFER` | required positive `width`, `height`; `interpolation: nearest` |
 | `CropKernel` | `BUFFER` → `BUFFER` | required positive `width`, `height`; `x`, `y` (default 0) |
 | `FlipKernel` | `BUFFER` → `BUFFER` | `axis: horizontal|vertical` (default `horizontal`) |
 
 `color_order` describes the buffer channel order, not the encoded file order: PNG and JPEG files
-are stored as RGB, and the codec swaps channels when BGR is requested. `ImwriteKernel` forwards
+are stored as RGB, and the codec swaps channels when BGR is requested. `ImageWrite` forwards
 the original Packet after writing, preserving its metadata as well as its timestamp.
-`ImencodeKernel` and `ImdecodeKernel` perform the same codec work entirely in memory and do not
+`ImageEncode` and `ImageDecode` perform the same codec work entirely in memory and do not
 touch the filesystem. Geometry operators use nearest-neighbor sampling; the crop rectangle must
 fit inside the source image.
 
-`ImreadKernel` has two mutually exclusive modes. With `input_ports: []` and
+`ImageRead` has two mutually exclusive modes. With `input_ports: []` and
 `options.path`, it is a source that reads one image, emits it with an engine-assigned timestamp,
 and calls `SourceDone()` so the graph can terminate normally. With one `STRING` input and no
 `options.path`, it is a transform that reads the path carried by each input Packet. A source
@@ -1331,7 +1332,7 @@ without `options.path`, or a transform with `options.path`, fails during `Open()
 ```yaml
 nodes:
   - name: read
-    kernel: ImreadKernel
+    kernel: ImageRead
     input_ports: []
     output_ports: [image]
     options: {path: input.png}
@@ -1339,7 +1340,7 @@ input_ports: []
 output_ports: [image]
 ```
 
-`ImreadKernel` and `ImwriteKernel` are ordinary nodes, so they can be composed with geometry
+`ImageRead` and `ImageWrite` are ordinary nodes, so they can be composed with geometry
 operators inside a native Rust Block:
 
 ```yaml
@@ -1349,7 +1350,7 @@ nodes:
     output_ports: [prepared]
     block:
       - name: read
-        kernel: ImreadKernel
+        kernel: ImageRead
         input_ports: [path]
         output_ports: [image]
       - name: resize

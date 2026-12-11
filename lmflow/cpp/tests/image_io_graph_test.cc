@@ -96,11 +96,11 @@ void TestPngRoundTrip(const fs::path &dir) {
   const std::string yaml = std::string(R"(
     nodes:
       - name: read
-        kernel: ImreadKernel
+        kernel: ImageRead
         input_ports: [path]
         output_ports: [image]
       - name: write
-        kernel: ImwriteKernel
+        kernel: ImageWrite
         input_ports: [image]
         output_ports: [saved]
         options:
@@ -133,7 +133,7 @@ void TestPngRoundTrip(const fs::path &dir) {
           "written PNG did not round-trip");
 }
 
-void TestImreadSourceMode(const fs::path &dir) {
+void TestImageReadSourceMode(const fs::path &dir) {
   const fs::path input_path = dir / "source-input.png";
   const std::vector<uint8_t> pixels{255, 0,  0,  0,  255, 0,  0,  0,  255,
                                     10,  20, 30, 40, 50,  60, 70, 80, 90};
@@ -143,7 +143,7 @@ void TestImreadSourceMode(const fs::path &dir) {
   const std::string yaml = std::string(R"(
     nodes:
       - name: read
-        kernel: ImreadKernel
+        kernel: ImageRead
         input_ports: []
         output_ports: [image]
         options: { path: )") +
@@ -182,11 +182,11 @@ void TestBlockRoundTrip(const fs::path &dir) {
         output_ports: [saved]
         block:
           - name: read
-            kernel: ImreadKernel
+            kernel: ImageRead
             input_ports: [path]
             output_ports: [image]
           - name: write
-            kernel: ImwriteKernel
+            kernel: ImageWrite
             input_ports: [image]
             output_ports: [saved]
             options:
@@ -232,12 +232,12 @@ void TestBgrRoundTrip(const fs::path &dir) {
   const std::string yaml = std::string(R"(
     nodes:
       - name: read
-        kernel: ImreadKernel
+        kernel: ImageRead
         input_ports: [path]
         output_ports: [image]
         options: { color_order: bgr }
       - name: write
-        kernel: ImwriteKernel
+        kernel: ImageWrite
         input_ports: [image]
         output_ports: [saved]
         options:
@@ -283,11 +283,11 @@ void TestGrayscaleAndJpeg(const fs::path &dir) {
   const std::string gray_yaml = std::string(R"(
     nodes:
       - name: read
-        kernel: ImreadKernel
+        kernel: ImageRead
         input_ports: [path]
         output_ports: [image]
       - name: write
-        kernel: ImwriteKernel
+        kernel: ImageWrite
         input_ports: [image]
         output_ports: [saved]
         options: { path: )") + YamlQuote(gray_output.string()) +
@@ -325,11 +325,11 @@ void TestGrayscaleAndJpeg(const fs::path &dir) {
   const std::string jpeg_yaml = std::string(R"(
     nodes:
       - name: read
-        kernel: ImreadKernel
+        kernel: ImageRead
         input_ports: [path]
         output_ports: [image]
       - name: write
-        kernel: ImwriteKernel
+        kernel: ImageWrite
         input_ports: [image]
         output_ports: [saved]
         options: { path: )") + YamlQuote(jpeg_output.string()) +
@@ -392,7 +392,7 @@ void TestStridedMetadataForwarding(const fs::path &dir) {
   const std::string yaml = std::string(R"(
     nodes:
       - name: write
-        kernel: ImwriteKernel
+        kernel: ImageWrite
         input_ports: [image]
         output_ports: [saved]
         options: { path: )") +
@@ -418,7 +418,7 @@ void TestStridedMetadataForwarding(const fs::path &dir) {
               {row_stride, channels, 1}, pixels);
   int64_t metadata = 0;
   Require(result->Metadata("frame_id", &metadata) && metadata == 42,
-          "ImwriteKernel did not preserve packet metadata");
+          "ImageWrite did not preserve packet metadata");
   Require(graph.finish().ok(),
           std::string("strided finish failed: ") + graph.last_error());
 
@@ -436,12 +436,12 @@ void TestMemoryCodecRoundTrip() {
   const std::string yaml = R"(
     nodes:
       - name: encode
-        kernel: ImencodeKernel
+        kernel: ImageEncode
         input_ports: [image]
         output_ports: [encoded]
         options: { format: png }
       - name: decode
-        kernel: ImdecodeKernel
+        kernel: ImageDecode
         input_ports: [encoded]
         output_ports: [decoded]
     input_ports: [image]
@@ -469,11 +469,11 @@ void TestMemoryCodecRoundTrip() {
   const void *bytes = nullptr;
   size_t byte_count = 0;
   Require(encoded->AsBytes(&bytes, &byte_count),
-          "ImencodeKernel output is not BYTES");
+          "ImageEncode output is not BYTES");
   const auto *signature = static_cast<const uint8_t *>(bytes);
   Require(byte_count > 8 && signature[0] == 0x89 && signature[1] == 'P' &&
               signature[2] == 'N' && signature[3] == 'G',
-          "ImencodeKernel did not produce PNG bytes");
+          "ImageEncode did not produce PNG bytes");
 
   auto decoded = decoded_poller.next_timeout(5000);
   Require(decoded.has_value(), "timed out waiting for decoded image");
@@ -548,7 +548,7 @@ void TestImageKernelConfigFailures() {
   expect_start_failure(R"(
     nodes:
       - name: read
-        kernel: ImreadKernel
+        kernel: ImageRead
         input_ports: []
         output_ports: [image]
     input_ports: []
@@ -558,7 +558,7 @@ void TestImageKernelConfigFailures() {
   expect_start_failure(R"(
     nodes:
       - name: read
-        kernel: ImreadKernel
+        kernel: ImageRead
         input_ports: [path]
         output_ports: [image]
         options: { path: "/tmp/input.png" }
@@ -569,7 +569,7 @@ void TestImageKernelConfigFailures() {
   expect_start_failure(R"(
     nodes:
       - name: encode
-        kernel: ImencodeKernel
+        kernel: ImageEncode
         input_ports: [image]
         output_ports: [encoded]
         options: { format: bmp }
@@ -628,11 +628,11 @@ void TestConfigurationAndRuntimeFailures(const fs::path &dir) {
   const std::string missing_file_yaml = std::string(R"(
     nodes:
       - name: read
-        kernel: ImreadKernel
+        kernel: ImageRead
         input_ports: [path]
         output_ports: [image]
       - name: write
-        kernel: ImwriteKernel
+        kernel: ImageWrite
         input_ports: [image]
         output_ports: [saved]
         options: { path: )") + YamlQuote(output_path.string()) +
@@ -662,7 +662,7 @@ void TestConfigurationAndRuntimeFailures(const fs::path &dir) {
   const std::string bad_decode_yaml = R"(
     nodes:
       - name: decode
-        kernel: ImdecodeKernel
+        kernel: ImageDecode
         input_ports: [encoded]
         output_ports: [image]
     input_ports: [encoded]
@@ -712,7 +712,7 @@ void TestConfigurationAndRuntimeFailures(const fs::path &dir) {
   const std::string bad_extension_yaml = std::string(R"(
     nodes:
       - name: write
-        kernel: ImwriteKernel
+        kernel: ImageWrite
         input_ports: [image]
         output_ports: [saved]
         options: { path: )") + YamlQuote((dir / "output.bmp").string()) +
@@ -730,7 +730,7 @@ void TestConfigurationAndRuntimeFailures(const fs::path &dir) {
 
   const std::string bad_color_yaml = "nodes:\n"
                                      "  - name: read\n"
-                                     "    kernel: ImreadKernel\n"
+                                     "    kernel: ImageRead\n"
                                      "    input_ports: [path]\n"
                                      "    output_ports: [image]\n"
                                      "    options: { color_order: xyz }\n"
@@ -747,7 +747,7 @@ void TestConfigurationAndRuntimeFailures(const fs::path &dir) {
   const std::string bad_quality_yaml = std::string(R"(
     nodes:
       - name: write
-        kernel: ImwriteKernel
+        kernel: ImageWrite
         input_ports: [image]
         output_ports: [saved]
         options: { path: )") + YamlQuote(output_path.string()) +
@@ -778,7 +778,7 @@ int main() {
 
   try {
     TestPngRoundTrip(dir);
-    TestImreadSourceMode(dir);
+    TestImageReadSourceMode(dir);
     TestBlockRoundTrip(dir);
     TestBgrRoundTrip(dir);
     TestGrayscaleAndJpeg(dir);

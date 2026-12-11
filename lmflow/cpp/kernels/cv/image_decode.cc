@@ -8,7 +8,7 @@
 #include "../kernel_api.hpp"
 
 namespace {
-class ImdecodeKernel : public lmflow::Kernel {
+class ImageDecodeKernel : public lmflow::Kernel {
 public:
   static void GetContract(lmflow::Contract &c) {
     c.InputSetBuiltin(0, LMFLOW_TYPE_BYTES);
@@ -29,13 +29,13 @@ public:
     const void *raw_bytes = nullptr;
     size_t size = 0;
     LMFLOW_RET_CHECK_MSG(cc, packet.AsBytes(&raw_bytes, &size),
-                         "ImdecodeKernel input must be a BYTES packet");
+                         "ImageDecode input must be a BYTES packet");
     const auto *bytes = static_cast<const uint8_t *>(raw_bytes);
     lmflow::detail::DecodedImage image;
     std::string error;
     if (!lmflow::detail::DecodeImage(bytes, size, color_order_, &image,
                                      &error)) {
-      return cc.Fail(("ImdecodeKernel: " + error).c_str());
+      return cc.Fail(("ImageDecode: " + error).c_str());
     }
     lmflow::detail::ImageShape shape{image.width, image.height, image.channels};
     LMFlowBuffer output{};
@@ -55,5 +55,5 @@ private:
 } // namespace
 
 namespace {
-lmflow::KernelRegistration<ImdecodeKernel> g_register_ImdecodeKernel("ImdecodeKernel");
+lmflow::KernelRegistration<ImageDecodeKernel> g_register_ImageDecodeKernel("ImageDecode");
 }  // namespace

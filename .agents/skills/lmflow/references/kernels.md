@@ -41,10 +41,10 @@ case-sensitive.
 
 | Kernel | Purpose |
 |---|---|
-| `ImreadKernel` | Decode an image into a `BUFFER`; supports source mode with `options.path`. |
-| `ImwriteKernel` | Encode a `BUFFER` to `.png`, `.jpg`, or `.jpeg`. |
-| `ImencodeKernel` | Encode an image buffer into `BYTES`. |
-| `ImdecodeKernel` | Decode `BYTES` into an image `BUFFER`. |
+| `ImageRead` | Decode an image into a `BUFFER`; supports source mode with `options.path`. |
+| `ImageWrite` | Encode a `BUFFER` to `.png`, `.jpg`, or `.jpeg`. |
+| `ImageEncode` | Encode an image buffer into `BYTES`. |
+| `ImageDecode` | Decode `BYTES` into an image `BUFFER`. |
 | `ResizeKernel` | Resize with required `width` and `height`; optional `interpolation: nearest`. |
 | `CropKernel` | Crop with required `width`/`height` and optional `x`/`y` (default `0`). |
 | `FlipKernel` | Flip with `axis: horizontal` (default) or `vertical`. |
@@ -198,7 +198,7 @@ nodes:
 ```yaml
 nodes:
   - name: read
-    kernel: ImreadKernel
+    kernel: ImageRead
     output_ports: [image]
     options:
       path: input.png
@@ -214,7 +214,7 @@ nodes:
       interpolation: nearest
 
   - name: write
-    kernel: ImwriteKernel
+    kernel: ImageWrite
     input_ports: [resized]
     output_ports: [written]
     options:
@@ -224,8 +224,8 @@ nodes:
 ```
 
 Only `FileSource` and `FileSink` paths are rewritten relative to the YAML
-file by the CLI. Other kernel paths, including `ImreadKernel` and
-`ImwriteKernel`, are used as written; prefer absolute paths when the working
+file by the CLI. Other kernel paths, including `ImageRead` and
+`ImageWrite`, are used as written; prefer absolute paths when the working
 directory is uncertain.
 
 ## Choosing a kernel
