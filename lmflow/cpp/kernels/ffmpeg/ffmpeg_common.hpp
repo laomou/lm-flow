@@ -384,7 +384,13 @@ class MemoryOutput {
   }
 
  private:
+  // FFmpeg 6 exposes the deprecated non-const callback when
+  // FF_API_AVIO_WRITE_NONCONST is enabled; newer FFmpeg requires const.
+#if FF_API_AVIO_WRITE_NONCONST
   static int Write(void* opaque, uint8_t* buffer, int size) {
+#else
+  static int Write(void* opaque, const uint8_t* buffer, int size) {
+#endif
     auto* self = static_cast<MemoryOutput*>(opaque);
     if (!buffer || size < 0) return AVERROR(EINVAL);
     try {
