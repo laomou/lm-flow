@@ -488,7 +488,20 @@ class AudioEncoder {
     }
     context->sample_rate = sample_rate_;
     av_channel_layout_default(&context->ch_layout, channels_);
+#if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(61, 13, 100)
+    // FFmpeg 7.1 deprecated AVCodec::sample_fmts and FFmpeg 9 removed it.
+    const void* supported_sample_formats = nullptr;
+    const int config_result = avcodec_get_supported_config(
+        nullptr, codec, AV_CODEC_CONFIG_SAMPLE_FORMAT, 0,
+        &supported_sample_formats, nullptr);
+    const auto* sample_formats =
+        static_cast<const AVSampleFormat*>(supported_sample_formats);
+    context->sample_fmt = config_result >= 0 && sample_formats
+                              ? sample_formats[0]
+                              : AV_SAMPLE_FMT_NONE;
+#else
     context->sample_fmt = codec->sample_fmts ? codec->sample_fmts[0] : AV_SAMPLE_FMT_NONE;
+#endif
     context->time_base = AVRational{1, sample_rate_};
     context->bit_rate = codec_id_ == AV_CODEC_ID_MP3 ? 192000 : 0;
     if (format->oformat->flags & AVFMT_GLOBALHEADER)
