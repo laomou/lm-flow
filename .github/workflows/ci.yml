@@ -520,7 +520,7 @@ jobs:
       - uses: ./.github/actions/rust-cache
       - uses: ./.github/actions/cache-apt-pkgs
         with:
-          packages: libopencv-dev, pkg-config, libavformat-dev, libavcodec-dev, libavutil-dev, libavdevice-dev, libswresample-dev, libswscale-dev
+          packages: libopencv-dev pkg-config libavformat-dev libavcodec-dev libavutil-dev libavdevice-dev libswresample-dev libswscale-dev
           key: opencv-ffmpeg
       - name: 构建并测试 OpenCV adapter
         run: |
