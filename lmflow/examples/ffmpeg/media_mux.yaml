@@ -1,0 +1,25 @@
+# VideoFileRead + AudioFileRead -> MediaMux -> VideoFileWrite
+nodes:
+  - name: video_read
+    kernel: VideoFileRead
+    output_ports: [video_bytes]
+    options:
+      path: "${video}"
+
+  - name: audio_read
+    kernel: AudioFileRead
+    output_ports: [audio_bytes]
+    options:
+      path: "${audio}"
+
+  - name: mux
+    kernel: MediaMux
+    input_ports: [video_bytes, audio_bytes]
+    output_ports: [muxed]
+    options: {format: mp4}
+
+  - name: write
+    kernel: VideoFileWrite
+    input_ports: [muxed]
+    options:
+      path: "${output}"

@@ -535,6 +535,213 @@ void TestGeometryBlock() {
           std::string("geometry finish failed: ") + graph.last_error());
 }
 
+void TestImageSequenceRoundTrip(const fs::path &dir) {
+  const fs::path input_dir = dir / "sequence-input";
+  const fs::path output_dir = dir / "sequence-output";
+  fs::create_directories(input_dir);
+  const std::vector<uint8_t> first{1, 2, 3, 4, 5, 6};
+  const std::vector<uint8_t> second{11, 12, 13, 14, 15, 16};
+  Require(WritePng(input_dir / "frame_000.png", 1, 2, 3, first),
+          "write first sequence fixture failed");
+  Require(WritePng(input_dir / "frame_002.png", 1, 2, 3, second),
+          "write second sequence fixture failed");
+
+  const std::string yaml = std::string(R"(
+    nodes:
+      - name: read
+        kernel: ImageSequenceRead
+        input_ports: []
+        output_ports: [image]
+        options:
+          pattern: )") + YamlQuote((input_dir / "frame_%03d.png").string()) +
+                          R"(
+          start: 0
+          step: 2
+          count: 2
+      - name: write
+        kernel: ImageSequenceWrite
+        input_ports: [image]
+        output_ports: []
+        options:
+          pattern: )" + YamlQuote((output_dir / "out_%04d.png").string()) +
+                          R"(
+          start: 10
+          step: 3
+    input_ports: []
+    output_ports: []
+  )";
+  lmflow::Graph graph = lmflow::Graph::from_yaml(yaml.c_str());
+  Require(graph.start().ok(),
+          std::string("sequence start failed: ") + graph.last_error());
+  Require(graph.finish().ok(),
+          std::string("sequence finish failed: ") + graph.last_error());
+
+  int width = 0, height = 0, channels = 0;
+  std::vector<uint8_t> decoded;
+  Require(ReadImage(output_dir / "out_0010.png", &width, &height, &channels,
+                    &decoded) &&
+              width == 1 && height == 2 && channels == 3 && decoded == first,
+          "first sequence output did not round-trip");
+  Require(ReadImage(output_dir / "out_0013.png", &width, &height, &channels,
+                    &decoded) &&
+              width == 1 && height == 2 && channels == 3 && decoded == second,
+          "second sequence output did not round-trip");
+  Require(!fs::exists(output_dir / "out_0016.png"),
+          "sequence writer produced an unexpected third frame");
+
+  const std::string auto_yaml = std::string(R"(
+    nodes:
+      - name: read
+        kernel: ImageSequenceRead
+        input_ports: []
+        output_ports: [image]
+        options:
+          pattern: )") + YamlQuote((input_dir / "frame_%03d.png").string()) +
+                          R"(
+          start: 0
+          step: 2
+    input_ports: []
+    output_ports: [image]
+  )";
+  lmflow::Graph auto_graph = lmflow::Graph::from_yaml(auto_yaml.c_str());
+  lmflow::Poller poller = auto_graph.add_poller("image");
+  Require(auto_graph.start().ok(),
+          std::string("auto-sequence start failed: ") + auto_graph.last_error());
+  auto one = poller.next_timeout(5000);
+  auto two = poller.next_timeout(5000);
+  Require(one.has_value() && two.has_value(),
+          "auto sequence did not emit both available frames");
+  Require(auto_graph.finish().ok(),
+          std::string("auto-sequence finish failed: ") + auto_graph.last_error());
+  Require(!poller.next_timeout(0).has_value(),
+          "auto sequence did not stop at the first missing index");
+}
+
+void TestImageSequenceFailures(const fs::path &dir) {
+  const auto expect_start_failure = [](const std::string &yaml,
+                                       const std::string &text) {
+    lmflow::Graph graph = lmflow::Graph::from_yaml(yaml.c_str());
+    Require(!graph.start().ok(),
+            "invalid image sequence config unexpectedly started");
+    Require(std::string(graph.last_error()).find(text) != std::string::npos,
+            "image sequence config error is not descriptive: " +
+                std::string(graph.last_error()));
+  };
+  expect_start_failure(R"(
+    nodes:
+      - name: read
+        kernel: ImageSequenceRead
+        input_ports: []
+        output_ports: [image]
+    input_ports: []
+    output_ports: [image]
+  )",
+                       "pattern");
+  expect_start_failure(R"(
+    nodes:
+      - name: read
+        kernel: ImageSequenceRead
+        input_ports: []
+        output_ports: [image]
+        options: { pattern: "/tmp/frame.png" }
+    input_ports: []
+    output_ports: [image]
+  )",
+                       "placeholder");
+  expect_start_failure(R"(
+    nodes:
+      - name: write
+        kernel: ImageSequenceWrite
+        input_ports: [image]
+        output_ports: []
+        options: { pattern: "/tmp/frame_%03d.png", step: 0 }
+    input_ports: [image]
+    output_ports: []
+  )",
+                       "step");
+
+  const std::string missing_yaml = std::string(R"(
+    nodes:
+      - name: read
+        kernel: ImageSequenceRead
+        input_ports: []
+        output_ports: [image]
+        options:
+          pattern: )") + YamlQuote((dir / "missing_%03d.png").string()) +
+                          R"(
+    input_ports: []
+    output_ports: [image]
+  )";
+  lmflow::Graph missing_graph = lmflow::Graph::from_yaml(missing_yaml.c_str());
+  lmflow::Poller poller = missing_graph.add_poller("image");
+  Require(missing_graph.start().ok(), "missing sequence graph failed to start");
+  Require(!missing_graph.finish().ok(),
+          "sequence with no matching images unexpectedly succeeded");
+  Require(std::string(missing_graph.last_error()).find("no images found") !=
+              std::string::npos,
+          "missing sequence error is not descriptive");
+  (void)poller;
+}
+
+void TestImageToAsciiImageAndVideoFrames() {
+  const std::string yaml = R"(
+    nodes:
+      - name: ascii
+        kernel: ImageToAscii
+        input_ports: [frame]
+        output_ports: [text]
+        options: { width: 4, charset: " .#@" }
+    input_ports: [frame]
+    output_ports: [text]
+  )";
+  lmflow::Graph graph = lmflow::Graph::from_yaml(yaml.c_str());
+  lmflow::Poller poller = graph.add_poller("text");
+  lmflow::Input input = graph.input("frame");
+  Require(graph.start().ok(),
+          std::string("ascii start failed: ") + graph.last_error());
+
+  const int64_t gray_shape[2]{2, 4};
+  const std::vector<uint8_t> gray{0, 85, 170, 255, 255, 170, 85, 0};
+  LMFlowBuffer gray_buffer{};
+  lmflow::Packet gray_packet =
+      lmflow::Packet::NewBuffer(2, gray_shape, LMFLOW_DTYPE_U8, &gray_buffer);
+  Require(!gray_packet.IsEmpty(), "allocate grayscale ascii input failed");
+  std::memcpy(gray_buffer.data, gray.data(), gray.size());
+  Require(input.send(std::move(gray_packet).At(71)).ok(),
+          std::string("grayscale ascii send failed: ") + graph.last_error());
+  auto gray_result = poller.next_timeout(5000);
+  Require(gray_result.has_value(), "timed out waiting for grayscale ASCII");
+  const char *gray_text = nullptr;
+  Require(gray_result->AsStr(&gray_text) && gray_text &&
+              std::string(gray_text) == " .#@\n",
+          "grayscale ASCII output is incorrect");
+  Require(gray_result->Timestamp() == 71,
+          "ImageToAscii did not preserve the frame timestamp");
+
+  const int64_t rgb_shape[3]{2, 2, 3};
+  const std::vector<uint8_t> rgb{0, 0, 0, 255, 255, 255,
+                                 255, 255, 255, 0, 0, 0};
+  LMFlowBuffer rgb_buffer{};
+  lmflow::Packet rgb_packet =
+      lmflow::Packet::NewBuffer(3, rgb_shape, LMFLOW_DTYPE_U8, &rgb_buffer);
+  Require(!rgb_packet.IsEmpty(), "allocate RGB ascii input failed");
+  std::memcpy(rgb_buffer.data, rgb.data(), rgb.size());
+  Require(rgb_packet.SetMetadata("video.width", int64_t{2}) == LMFLOW_OK,
+          "set video metadata failed");
+  Require(input.send(std::move(rgb_packet).At(72)).ok(),
+          std::string("RGB ascii send failed: ") + graph.last_error());
+  auto rgb_result = poller.next_timeout(5000);
+  Require(rgb_result.has_value(), "timed out waiting for video-frame ASCII");
+  const char *rgb_text = nullptr;
+  Require(rgb_result->AsStr(&rgb_text) && rgb_text &&
+              std::string(rgb_text) == " @\n",
+          "video-frame ASCII output is incorrect");
+  Require(rgb_result->Timestamp() == 72,
+          "ImageToAscii did not preserve the video frame timestamp");
+  Require(graph.finish().ok(),
+          std::string("ascii finish failed: ") + graph.last_error());
+}
+
 void TestImageKernelConfigFailures() {
   const auto expect_start_failure = [](const std::string &yaml,
                                        const std::string &text) {
@@ -785,6 +992,9 @@ int main() {
     TestStridedMetadataForwarding(dir);
     TestMemoryCodecRoundTrip();
     TestGeometryBlock();
+    TestImageSequenceRoundTrip(dir);
+    TestImageSequenceFailures(dir);
+    TestImageToAsciiImageAndVideoFrames();
     TestImageKernelConfigFailures();
     TestConfigurationAndRuntimeFailures(dir);
   } catch (const std::exception &error) {

@@ -14,14 +14,14 @@ function(_run_cli output)
 endfunction()
 
 function(_expect_media_kernels json)
-  string(REGEX MATCHALL "\"name\":\"(Audio|Video)[^\"]*\"" _names "${json}")
+  string(REGEX MATCHALL "\"name\":\"(Audio|Video|MediaMux)[^\"]*\"" _names "${json}")
   list(LENGTH _names _count)
-  if(NOT _count EQUAL 10)
-    message(FATAL_ERROR "expected 10 audio/video kernels, got ${_count}: ${json}")
+  if(NOT _count EQUAL 11)
+    message(FATAL_ERROR "expected 11 media kernels, got ${_count}: ${json}")
   endif()
   foreach(_kernel IN ITEMS
       AudioCapture AudioFileRead AudioFileWrite AudioDecode AudioEncode
-      VideoCapture VideoFileRead VideoFileWrite VideoDecode VideoEncode)
+      VideoCapture VideoFileRead VideoFileWrite VideoDecode VideoEncode MediaMux)
     if(NOT json MATCHES "\"name\":\"${_kernel}\"")
       message(FATAL_ERROR "missing plugin kernel ${_kernel}: ${json}")
     endif()
@@ -109,6 +109,22 @@ if(EXISTS "${H264}")
   file(READ "${TEST_DIR}/output-h265.mp4" _mp4_hex HEX LIMIT 12)
   if(NOT _mp4_hex MATCHES "^........66747970")
     message(FATAL_ERROR "VideoEncode plugin did not produce MP4 bytes: ${_mp4_hex}")
+  endif()
+
+  file(TO_CMAKE_PATH "${TEST_DIR}/muxed.mp4" _muxed)
+  file(WRITE "${TEST_DIR}/media-mux.yaml"
+    "nodes:\n"
+    "  - name: video\n    kernel: VideoFileRead\n    output_ports: [video_bytes]\n    options: { path: \"${_h264}\" }\n"
+    "  - name: audio\n    kernel: AudioFileRead\n    output_ports: [audio_bytes]\n    options: { path: \"${_mp3}\" }\n"
+    "  - name: mux\n    kernel: MediaMux\n    input_ports: [video_bytes, audio_bytes]\n    output_ports: [output_bytes]\n    options: { format: mp4 }\n"
+    "  - name: write\n    kernel: VideoFileWrite\n    input_ports: [output_bytes]\n    options: { path: \"${_muxed}\" }\n")
+  _run_cli(_mux run "${TEST_DIR}/media-mux.yaml" --json)
+  if(NOT _mux MATCHES "\"ok\":true" OR NOT _mux MATCHES "\"media.packets_muxed\":[1-9]")
+    message(FATAL_ERROR "plugin MediaMux graph failed: ${_mux}")
+  endif()
+  file(READ "${TEST_DIR}/muxed.mp4" _muxed_hex HEX LIMIT 12)
+  if(NOT _muxed_hex MATCHES "^........66747970")
+    message(FATAL_ERROR "MediaMux plugin did not produce MP4 bytes: ${_muxed_hex}")
   endif()
 endif()
 

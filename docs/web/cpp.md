@@ -1258,7 +1258,8 @@ DOT output displays the implementation language separately, so kernel names rema
 `PassThroughKernel`, `ScaleKernel`, `SumKernel`, `SplitKernel`, `ZipKernel`, `FilterKernel`,
 `SinkKernel`, `InvertKernel`, `MuxKernel`, `RangeSourceKernel`, `CastKernel`, `AffineKernel`,
 `ClampKernel`, `ReduceKernel`, `AddScalarKernel`, `MultiplyScalarKernel`, `ImageRead`,
-`ImageWrite`, `ImageEncode`, `ImageDecode`, `ResizeKernel`, `CropKernel`, `FlipKernel`.
+`ImageWrite`, `ImageEncode`, `ImageDecode`, `ResizeKernel`, `CropKernel`, `FlipKernel`,
+`ImageSequenceRead`, `ImageSequenceWrite`, `ImageToAscii`.
 
 `FeedbackAddKernel`, `BatchSumKernel`, and `StringifyKernel` are test/example kernels under
 `lmflow/cpp/tests/kernels/`; they are deliberately not part of the default registry.
@@ -1316,6 +1317,9 @@ preserve the input timestamp; source nodes receive an engine-assigned timestamp.
 | `ResizeKernel` | `BUFFER` → `BUFFER` | required positive `width`, `height`; `interpolation: nearest` |
 | `CropKernel` | `BUFFER` → `BUFFER` | required positive `width`, `height`; `x`, `y` (default 0) |
 | `FlipKernel` | `BUFFER` → `BUFFER` | `axis: horizontal|vertical` (default `horizontal`) |
+| `ImageSequenceRead` | source → image `BUFFER` | required `pattern` with one `%d`/`%06d` placeholder; `start`, `step`, `count`, `color_order` |
+| `ImageSequenceWrite` | image `BUFFER` → sink | required numbered `pattern`; `start`, `step`, `color_order`, `quality` |
+| `ImageToAscii` | U8 grayscale/HWC `BUFFER` → `STRING` | `width` (default 80), `charset`, `invert` |
 
 `color_order` describes the buffer channel order, not the encoded file order: PNG and JPEG files
 are stored as RGB, and the codec swaps channels when BGR is requested. `ImageWrite` forwards
@@ -1323,6 +1327,13 @@ the original Packet after writing, preserving its metadata as well as its timest
 `ImageEncode` and `ImageDecode` perform the same codec work entirely in memory and do not
 touch the filesystem. Geometry operators use nearest-neighbor sampling; the crop rectangle must
 fit inside the source image.
+
+`ImageSequenceRead` and `ImageSequenceWrite` use printf-style numbered paths such as
+`frames/frame_%04d.png`. The reader stops at the first missing file when `count` is zero, or
+fails when an explicit positive count requests a missing file. The writer creates parent
+directories automatically. `ImageToAscii` is not image-specific: it accepts the same packed U8
+grayscale or HWC layout from still images and decoded video frames, applies nearest-neighbor
+sampling with terminal aspect correction, and emits one `STRING` packet per input frame.
 
 `ImageRead` has two mutually exclusive modes. With `input_ports: []` and
 `options.path`, it is a source that reads one image, emits it with an engine-assigned timestamp,
@@ -1372,7 +1383,7 @@ complete codec can replace the isolated implementation in `lmflow/cpp/kernels/cv
 
 ### Optional FFmpeg audio/video kernels
 
-These ten C++ kernels require FFmpeg 5.1+ for CLI plugin builds, or FFmpeg 7.x for Python runtime
+These eleven C++ kernels require FFmpeg 5.1+ for CLI plugin builds, or FFmpeg 7.x for Python runtime
 plugins. FFmpeg is an external system dependency and is not vendored. Build them as separate
 audio/video plugins with `LMFLOW_BUILD_FFMPEG_PLUGINS=ON`: `bin/lmflow` stays FFmpeg-free and loads
 the CLI plugins from `bin/kernels/`, while Python loads its runtime-loader plugins from the
@@ -1391,6 +1402,7 @@ at runtime.
 | `VideoFileWrite` | encoded video `BYTES` → forwarded `BYTES` |
 | `VideoDecode` | `format: h264` or `format: h265` `BYTES` → RGB24 `BUFFER` |
 | `VideoEncode` | RGB24 `BUFFER` → H.264 or H.265 MP4 `BYTES` at stream close |
+| `MediaMux` | video `BYTES` + audio `BYTES` → muxed MP4 `BYTES` at stream close |
 
 See [`lmflow/examples/ffmpeg/`](https://github.com/laomou/lmflow/tree/main/lmflow/examples/ffmpeg)
 for graph examples, options, packet metadata, platform capture defaults, and the current

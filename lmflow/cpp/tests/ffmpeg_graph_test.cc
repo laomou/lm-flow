@@ -396,13 +396,126 @@ void TestVideoRoundTrip(const TempDir& dir) {
   std::printf("ffmpeg_graph_test: H.264 -> H.265 graph round-trip passed\n");
 }
 
+void TestMediaMux(const TempDir& dir) {
+  if (!HasEncoder("libx264")) {
+    std::printf("ffmpeg_graph_test: skip MediaMux; libx264 is unavailable\n");
+    return;
+  }
+
+  std::vector<uint8_t> h264;
+  std::string error;
+  lmflow::ffmpeg::VideoEncoder video_encoder(AV_CODEC_ID_H264, "mp4");
+  for (const auto& frame : MakeVideoFrames()) {
+    Require(video_encoder.AddFrame(frame, &error),
+            "failed to encode MediaMux video fixture: " + error);
+  }
+  Require(video_encoder.Finish(&h264, &error),
+          "failed to finish MediaMux video fixture: " + error);
+
+  lmflow::ffmpeg::AudioFrame audio;
+  audio.sample_rate = 44100;
+  audio.channels = 1;
+  audio.samples.resize(44100);
+  for (size_t i = 0; i < audio.samples.size(); ++i) {
+    const double phase = 2.0 * 3.14159265358979323846 * 440.0 * i / 44100.0;
+    audio.samples[i] = static_cast<float>(0.25 * std::sin(phase));
+  }
+  std::vector<uint8_t> mp3;
+  lmflow::ffmpeg::AudioEncoder audio_encoder(AV_CODEC_ID_MP3, "mp3");
+  Require(audio_encoder.AddFrame(audio, &error),
+          "failed to encode MediaMux audio fixture: " + error);
+  Require(audio_encoder.Finish(&mp3, &error),
+          "failed to finish MediaMux audio fixture: " + error);
+  Require(LooksLikeMp3(mp3), "MediaMux audio fixture is not MP3");
+
+  const fs::path video_input = dir.path() / "mux-input-h264.mp4";
+  const fs::path audio_input = dir.path() / "mux-input.mp3";
+  const fs::path output_path = dir.path() / "mux-output.mp4";
+  WriteFile(video_input, h264);
+  WriteFile(audio_input, mp3);
+
+  const std::string yaml = std::string(R"(
+    nodes:
+      - name: video_read
+        kernel: VideoFileRead
+        output_ports: [video_bytes]
+        options: { path: )") + YamlQuote(video_input.string()) + R"( }
+      - name: audio_read
+        kernel: AudioFileRead
+        output_ports: [audio_bytes]
+        options: { path: )" + YamlQuote(audio_input.string()) + R"( }
+      - name: mux
+        kernel: MediaMux
+        input_ports: [video_bytes, audio_bytes]
+        output_ports: [muxed]
+        options: { format: mp4 }
+      - name: write
+        kernel: VideoFileWrite
+        input_ports: [muxed]
+        options: { path: )" + YamlQuote(output_path.string()) + R"( }
+  )";
+  RunGraph(yaml, "MediaMux graph");
+  const std::vector<uint8_t> muxed = ReadFile(output_path);
+  Require(!muxed.empty(), "MediaMux produced no bytes");
+
+  lmflow::ffmpeg::VideoDecoder video_decoder;
+  Require(video_decoder.OpenMemory(muxed, &error, AV_CODEC_ID_H264),
+          "failed to open muxed video stream: " + error);
+  int video_frames = 0;
+  for (;;) {
+    lmflow::ffmpeg::VideoFrame frame;
+    bool eof = false;
+    Require(video_decoder.NextFrame(&frame, &eof, &error),
+            "failed to decode muxed video stream: " + error);
+    if (eof) break;
+    ++video_frames;
+  }
+  Require(video_frames == static_cast<int>(MakeVideoFrames().size()),
+          "MediaMux changed the video frame count: got " +
+              std::to_string(video_frames));
+
+  lmflow::ffmpeg::AudioDecoder audio_decoder;
+  Require(audio_decoder.OpenMemory(muxed, 0, 0, &error, AV_CODEC_ID_MP3),
+          "failed to open muxed audio stream: " + error);
+  int audio_frames = 0;
+  for (;;) {
+    lmflow::ffmpeg::AudioFrame frame;
+    bool eof = false;
+    Require(audio_decoder.NextFrame(&frame, &eof, &error),
+            "failed to decode muxed audio stream: " + error);
+    if (eof) break;
+    ++audio_frames;
+  }
+  Require(audio_frames > 0, "MediaMux output has no decodable audio frames");
+
+  const std::string invalid_format = std::string(R"(
+    nodes:
+      - name: video_read
+        kernel: VideoFileRead
+        output_ports: [video_bytes]
+        options: { path: )") + YamlQuote(video_input.string()) + R"( }
+      - name: audio_read
+        kernel: AudioFileRead
+        output_ports: [audio_bytes]
+        options: { path: )" + YamlQuote(audio_input.string()) + R"( }
+      - name: mux
+        kernel: MediaMux
+        input_ports: [video_bytes, audio_bytes]
+        output_ports: [muxed]
+        options: { format: mkv }
+  )";
+  ExpectGraphFailure(invalid_format, "format must be mp4", "invalid MediaMux format");
+
+  std::printf("ffmpeg_graph_test: MediaMux audio/video graph passed\n");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   try {
     if (argc == 3 && std::strcmp(argv[1], "--fixture-wav") == 0) {
-      constexpr int kSampleRate = 8000;
-      constexpr int kFrames = 2400;
+      constexpr int kSampleRate = 44100;
+      constexpr int kFrames = 44100;
       std::vector<int16_t> pcm(static_cast<size_t>(kFrames));
       for (int i = 0; i < kFrames; ++i) {
         const double phase = 2.0 * 3.14159265358979323846 * 440.0 * i / kSampleRate;
@@ -430,6 +543,7 @@ int main(int argc, char** argv) {
     const TempDir dir;
     TestAudioRoundTrip(dir);
     TestVideoRoundTrip(dir);
+    TestMediaMux(dir);
     return 0;
   } catch (const std::exception& error) {
     std::fprintf(stderr, "ffmpeg_graph_test: %s\n", error.what());

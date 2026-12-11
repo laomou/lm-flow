@@ -38,7 +38,7 @@ custom type descriptors are idempotent; conflicting descriptors are rejected.
 ## Bundled C++ kernels
 
 When `LMFLOW_BUILD_CLI=ON`, the CLI contains only the Rust `FileSource` and `FileSink` host adapters;
-all 23 bundled base/image C++ kernels are always compiled into `kernels/liblmflow_cpp_plugin`
+all 26 bundled base/image C++ kernels are always compiled into `kernels/liblmflow_cpp_plugin`
 beside the executable. Moving or copying the CLI without that directory removes the C++ kernel
 inventory. There is no statically linked CLI mode.
 

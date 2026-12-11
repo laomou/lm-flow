@@ -13,7 +13,7 @@ to each GitHub Release.
 ### Changed
 
 - **Bundled base/image kernels are now plugins for every enabled host.** The CLI and Python
-extension always load all 23 bundled C++ kernels from `liblmflow_cpp_plugin`; the CLI keeps
+extension always load all 26 bundled C++ kernels from `liblmflow_cpp_plugin`; the CLI keeps
 Rust `FileSource`/`FileSink` built in, while Python fails import if its required base plugin
 cannot load. Removed the redundant `LMFLOW_BUILD_KERNELS`, `LMFLOW_BUILD_KERNEL_PLUGINS`, and
 `LMFLOW_BUILD_FFMPEG_KERNELS` switches. `lmflow::lmflow` is now core-only; native consumers
@@ -21,8 +21,16 @@ that want static bundled-kernel registration link `lmflow::kernels` explicitly.
 
 ### Added
 
+- **Image sequences, generic frame ASCII, and media muxing.** `ImageSequenceRead` and
+  `ImageSequenceWrite` read and write numbered PNG/JPEG files with printf-style patterns,
+  optional start/step/count controls, and automatic output-directory creation. `ImageToAscii`
+  converts any packed U8 grayscale or HWC frame—including decoded video frames—into one
+  `STRING` packet per input. `MediaMux` stream-copies one encoded video input and one encoded
+  audio input into an MP4 container without re-encoding. Examples live in
+  `lmflow/examples/cv/` and `lmflow/examples/ffmpeg/media_mux.yaml`.
+
 - **Python wheels now load FFmpeg audio/video kernels as optional plugins on Linux/macOS.**
-  All ten media operators live in separate plugins that resolve a compatible FFmpeg 7.x
+  All eleven media operators live in separate plugins that resolve a compatible FFmpeg 7.x
   runtime from the host at import time. No FFmpeg binaries are redistributed, and missing
   or incompatible libraries leave the base extension usable. `lmflow.has_ffmpeg_kernels()`
   reports runtime availability; `lmflow.ffmpeg_kernel_load_error()` provides diagnostics.
@@ -30,14 +38,14 @@ that want static bundled-kernel registration link `lmflow::kernels` explicitly.
   `LMFLOW_DISABLE_FFMPEG_KERNELS=1` skips loading. Windows wheels remain base/image-only.
   Wheel CI runs end-to-end MP3 and H.264/H.265 Python tests against FFmpeg 7.x.
 
-- **Optional FFmpeg audio/video kernels.** Ten C++ kernels cover capture, file input/output,
-  and MP3/WAV/H.264/H.265 encoding/decoding. `AudioEncode`/`AudioDecode` select `mp3` or `wav`,
+- **Optional FFmpeg audio/video kernels.** Eleven C++ kernels cover capture, file input/output,
+  MP3/WAV/H.264/H.265 encoding/decoding, and MP4 audio/video muxing. `AudioEncode`/`AudioDecode` select `mp3` or `wav`,
   and `VideoEncode`/`VideoDecode` select `h264` or `h265`, through the required `format` option.
   Enable `LMFLOW_BUILD_FFMPEG_PLUGINS=ON` and install the target-platform FFmpeg
 development libraries; the native CMake build does not vendor or download FFmpeg. Examples
   live in `lmflow/examples/ffmpeg/`. CI builds and tests the FFmpeg configuration, and desktop
   releases add `linux-x86_64-ffmpeg` and `macos-arm64-ffmpeg` SDK variants. The new
-  `LMFLOW_BUILD_FFMPEG_PLUGINS=ON` mode packages the 10 media operators under
+  `LMFLOW_BUILD_FFMPEG_PLUGINS=ON` mode packages the 11 media operators under
   `bin/kernels/` and keeps the CLI FFmpeg-free; the release variants use this plugin layout.
   For these native SDK variants, FFmpeg remains an external runtime shared-library dependency.
 

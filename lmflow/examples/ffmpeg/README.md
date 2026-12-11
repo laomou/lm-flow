@@ -6,7 +6,7 @@ These graphs use the optional C++ kernels under `lmflow/cpp/kernels/audio` and
 
 ## Build
 
-The default build remains FFmpeg-free. CLI builds always load the 23 base/image C++
+The default build remains FFmpeg-free. CLI builds always load the 26 base/image C++
 kernels from `liblmflow_cpp_plugin`; the CLI executable itself contains only Rust
 `FileSource`/`FileSink`.
 
@@ -41,7 +41,7 @@ ctest --test-dir build-plugins -R 'ffmpeg_(graph_test|plugin_fixture|plugin_cli)
 
 ## Python wheels and runtime plugins
 
-Linux/macOS wheels include the ten media operators as optional plugins. Install a compatible
+Linux/macOS wheels include the eleven media operators as optional plugins. Install a compatible
 FFmpeg 7.x runtime with the codecs used by your graphs (including `libx264`, `libx265`, and
 `libmp3lame` for the bundled encoding tests):
 
@@ -72,7 +72,7 @@ have no link-time FFmpeg dependency.
 ## Release binaries and runtime dependencies
 
 GitHub Releases provide `lmflow-<version>-linux-x86_64-ffmpeg.tar.gz` and
-`lmflow-<version>-macos-arm64-ffmpeg.tar.gz` desktop SDK archives with all 10
+`lmflow-<version>-macos-arm64-ffmpeg.tar.gz` desktop SDK archives with all 11
 audio/video kernels in the plugin pack under `bin/kernels/`, not statically in
 `bin/lmflow`. Keep that directory beside the executable when copying or moving the
 archive. The archives do not bundle FFmpeg. Install the FFmpeg 5.1+ runtime shared libraries on the target machine:
@@ -140,6 +140,10 @@ lmflow run video_capture_h265.yaml -- \
 # Transcode H.264 to H.265.
 lmflow run video_h264_to_h265.yaml -- \
   input=/tmp/input.mp4 output=/tmp/output.mp4
+
+# Stream-copy H.264 video and MP3 audio into one MP4 without re-encoding.
+lmflow run media_mux.yaml -- \
+  video=/tmp/input.mp4 audio=/tmp/input.mp3 output=/tmp/muxed.mp4
 ```
 
 Default capture input formats are ALSA/v4l2 on Linux, AVFoundation on macOS, and
@@ -148,6 +152,8 @@ DirectShow on Windows. Device path syntax is platform-specific.
 ## Limitations
 
 - File readers load the complete file into memory.
+- `MediaMux` buffers both complete input files and stream-copies their packets into MP4;
+  it does not re-encode and both inputs are required.
 - Decoders currently process one complete encoded byte packet and emit all frames.
 - Encoders buffer the complete stream and emit one complete MP3/WAV/MP4 byte
   packet at normal close. This keeps WAV/MP4 muxing simple but uses memory
