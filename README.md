@@ -38,7 +38,7 @@ lm-flow/
 │   │   └── src/ · tests/
 │   ├── include/lmflow/        Public core headers — flow.h · flow.hpp · mat.hpp · flow_platform_log.hpp
 │   ├── adapters/opencv/       Optional OpenCV adapter — <lmflow/opencv.hpp> · lmflow::opencv
-│   ├── cpp/                   C++ side (not the engine) — kernels/ (23 built-ins) · abi_assert.cc · tests/
+│   ├── cpp/                   C++ side (not the engine) — kernels/ (26 built-ins) · abi_assert.cc · tests/
 │   ├── python/                pybind11 bindings (src/) + the lmflow package + CMakeLists
 │   └── examples/              each example is self-contained: examples/<lang>/<name>/
 │       ├── cpp/               hello_world/, custom_type/  (find_package or build-from-source)
@@ -94,7 +94,7 @@ register_kernel::<Double>("Double")?;          // register before building the g
 let g = Graph::from_yaml(yaml)?;
 ```
 
-The published crate is the **pure-Rust engine**. The 23 bundled C++ kernels are a separate CMake
+The published crate is the **pure-Rust engine**. The 26 bundled C++ kernels are a separate CMake
 component and are never compiled by the core crate.
 
 To unit-test a single kernel, use `KernelRunner` from Rust,
@@ -151,9 +151,9 @@ print(out.next(timeout=5.0).as_int())   # 42
 g.close_all_inputs(); g.wait_done(timeout=5.0)
 ```
 
-Linux/macOS wheels also include all ten FFmpeg audio/video C++ kernels (`AudioCapture`,
+Linux/macOS wheels also include all eleven FFmpeg audio/video C++ kernels (`AudioCapture`,
 `AudioFileRead`, `AudioFileWrite`, `AudioDecode`, `AudioEncode`, `VideoCapture`,
-`VideoFileRead`, `VideoFileWrite`, `VideoDecode`, and `VideoEncode`) as optional plugins.
+`VideoFileRead`, `VideoFileWrite`, `VideoDecode`, `VideoEncode`, and `MediaMux`) as optional plugins.
 The plugins load compatible **FFmpeg 7.x** shared libraries from the host at import time;
 the wheel itself contains no FFmpeg binaries. If FFmpeg is missing or incompatible, import
 still succeeds and only the media kernels are unavailable. Use
@@ -259,7 +259,7 @@ a nonzero exit status.
 
 To include the bundled C++ kernels in the CLI, enable `LMFLOW_BUILD_CLI` in the
 root CMake build. The CLI keeps only `FileSource`/`FileSink` built in and always
-loads all 23 base/image C++ kernels from `kernels/` beside the executable. A complete Source → transform → Sink example is
+loads all 26 base/image C++ kernels from `kernels/` beside the executable. The base plugin also provides `ImageSequenceRead`/`ImageSequenceWrite` for numbered image files and `ImageToAscii` for converting any U8 image or decoded video frame into terminal text. A complete Source → transform → Sink example is
 available at [`lmflow/examples/cli`](lmflow/examples/cli):
 
 ```bash
@@ -285,7 +285,7 @@ lmflow-v0.4.0-linux-x86_64/
 └── lib/       liblmflow_core.a · liblmflow_kernels.a · liblmflow.so
 ```
 
-Desktop archives load all 23 base/image C++ kernels from `bin/kernels/liblmflow_cpp_plugin` and keep only the two Rust file adapters built into `bin/lmflow`. FFmpeg variants are published as `lmflow-<version>-linux-x86_64-ffmpeg.tar.gz` and `lmflow-<version>-macos-arm64-ffmpeg.tar.gz`; they add all 10 audio/video kernels as separate plugins under `bin/kernels/` while keeping `bin/lmflow` FFmpeg-free. Keep that directory beside the executable. The archives do not bundle FFmpeg; the target machine still needs the FFmpeg 5.1+ shared libraries (for example, `sudo apt install ffmpeg` on Debian/Ubuntu or `brew install ffmpeg` on macOS).
+Desktop archives load all 26 base/image C++ kernels from `bin/kernels/liblmflow_cpp_plugin` and keep only the two Rust file adapters built into `bin/lmflow`. FFmpeg variants are published as `lmflow-<version>-linux-x86_64-ffmpeg.tar.gz` and `lmflow-<version>-macos-arm64-ffmpeg.tar.gz`; they add all 11 audio/video kernels as separate plugins under `bin/kernels/` while keeping `bin/lmflow` FFmpeg-free. Keep that directory beside the executable. The archives do not bundle FFmpeg; the target machine still needs the FFmpeg 5.1+ shared libraries (for example, `sudo apt install ffmpeg` on Debian/Ubuntu or `brew install ffmpeg` on macOS).
 
 iOS and Android archives contain the SDK libraries but do not ship the desktop CLI.
 
@@ -330,7 +330,7 @@ The main build switches are:
 
 - `LMFLOW_BUILD_SHARED_LIBS=ON` (default): install `liblmflow_core.so` and the core-only `liblmflow.so`.
 - `LMFLOW_BUILD_SHARED_LIBS=OFF`: expose static CMake targets backed by `liblmflow_core.a` and `liblmflow_kernels.a`.
-- `LMFLOW_BUILD_CLI=ON`: build and install `bin/lmflow` with Rust `FileSource`/`FileSink` built in. All 23 base/image C++ kernels are always built as `bin/kernels/liblmflow_cpp_plugin`; there is no static-kernel CLI mode.
+- `LMFLOW_BUILD_CLI=ON`: build and install `bin/lmflow` with Rust `FileSource`/`FileSink` built in. All 26 base/image C++ kernels are always built as `bin/kernels/liblmflow_cpp_plugin`; there is no static-kernel CLI mode.
 - `LMFLOW_BUILD_PYTHON=ON`: build the Python extension, which always loads the bundled base/image kernels from `liblmflow_cpp_plugin`. Python requires `LMFLOW_BUILD_SHARED_LIBS=ON`.
 - `LMFLOW_BUILD_FFMPEG_PLUGINS=ON` (default: `OFF`): build the optional media kernels as plugins for enabled hosts. CLI plugins are installed under `bin/kernels/`. Python plugins are installed under `lmflow/kernels/` and load FFmpeg 7.x at runtime; CMake warns and skips only those Python plugins if FFmpeg 7.x development files are unavailable. At least one plugin host must be enabled.
 

@@ -48,6 +48,9 @@ case-sensitive.
 | `ResizeKernel` | Resize with required `width` and `height`; optional `interpolation: nearest`. |
 | `CropKernel` | Crop with required `width`/`height` and optional `x`/`y` (default `0`). |
 | `FlipKernel` | Flip with `axis: horizontal` (default) or `vertical`. |
+| `ImageSequenceRead` | Read numbered PNG/JPEG files; requires one `%d`/`%06d` placeholder in `pattern`. |
+| `ImageSequenceWrite` | Write numbered PNG/JPEG files and create parent directories. |
+| `ImageToAscii` | Convert any packed U8 grayscale/HWC image or video frame to one `STRING` packet. |
 
 ### Optional FFmpeg audio/video kernels
 
@@ -69,6 +72,7 @@ at runtime and skip media kernels when unavailable. Confirm the names with
 | `VideoFileWrite` | Write encoded video `BYTES` packets to a file. |
 | `VideoDecode` | Decode H.264 or H.265 `BYTES` to RGB24 `BUFFER` packets; set `format: h264` or `format: h265`. |
 | `VideoEncode` | Encode RGB24 frames to H.264 or H.265 MP4 `BYTES` at stream close; set `format: h264` or `format: h265`. |
+| `MediaMux` | Stream-copy encoded video and audio `BYTES` inputs into one MP4 `BYTES` packet at close. |
 
 See `lmflow/examples/ffmpeg/README.md` for options, packet metadata, platform
 capture defaults, and memory/cancellation limitations. Audio and video file
@@ -225,9 +229,96 @@ nodes:
 ```
 
 Only `FileSource` and `FileSink` paths are rewritten relative to the YAML
-file by the CLI. Other kernel paths, including `ImageRead` and
-`ImageWrite`, are used as written; prefer absolute paths when the working
+file by the CLI. Other kernel paths, including `ImageRead`,
+`ImageWrite`, `ImageSequenceRead`, `ImageSequenceWrite`, and FFmpeg file
+kernels, are used as written; prefer absolute paths when the working
 directory is uncertain.
+
+### Numbered image sequence
+
+```yaml
+nodes:
+  - name: read
+    kernel: ImageSequenceRead
+    output_ports: [image]
+    options:
+      pattern: frames/frame_%04d.png
+      start: 0
+      step: 1
+      count: 3
+
+  - name: write
+    kernel: ImageSequenceWrite
+    input_ports: [image]
+    options:
+      pattern: out/copy_%04d.png
+      start: 0
+      step: 1
+```
+
+With `count: 0`, `ImageSequenceRead` stops at the first missing file after at
+least one successful read. An explicit positive count fails if a requested
+file is missing. `ImageSequenceWrite` creates parent directories.
+
+### Generic frame-to-ASCII
+
+`ImageToAscii` accepts the same packed U8 grayscale `[h, w]` or HWC
+`[h, w, channels]` buffers as the image kernels, including RGB24 frames from
+`VideoDecode`. Use a host poller because the CLI has no built-in `STRING`
+file sink:
+
+```python
+import lmflow
+import numpy as np
+
+graph = lmflow.Graph.from_yaml("""
+nodes:
+  - name: ascii
+    kernel: ImageToAscii
+    input_ports: [frame]
+    output_ports: [text]
+    options: {width: 40}
+input_ports: [frame]
+output_ports: [text]
+""")
+poller = graph.add_poller("text")
+graph.start()
+frame = np.zeros((12, 20, 3), dtype=np.uint8)
+graph.send("frame", frame, ts=0)
+graph.close_all_inputs()
+print(poller.next(timeout=5.0).as_str())
+graph.wait_done(timeout=5.0)
+graph.close()
+```
+
+### Mux encoded audio and video
+
+```yaml
+nodes:
+  - name: video_read
+    kernel: VideoFileRead
+    output_ports: [video_bytes]
+    options: {path: input.mp4}
+
+  - name: audio_read
+    kernel: AudioFileRead
+    output_ports: [audio_bytes]
+    options: {path: input.mp3}
+
+  - name: mux
+    kernel: MediaMux
+    input_ports: [video_bytes, audio_bytes]
+    output_ports: [muxed]
+    options: {format: mp4}
+
+  - name: write
+    kernel: VideoFileWrite
+    input_ports: [muxed]
+    options: {path: output.mp4}
+```
+
+`MediaMux` stream-copies without re-encoding and requires both non-empty
+inputs.
 
 ## Choosing a kernel
 
@@ -239,5 +330,8 @@ directory is uncertain.
 - Use `SinkKernel` when output should be discarded.
 - Use image kernels for `BUFFER` image data; do not connect them directly to
   `FileSource`/`FileSink` because those kernels exchange `i64`.
+- Use `ImageSequenceRead`/`ImageSequenceWrite` for numbered image files.
+- Use `ImageToAscii` for terminal previews of images or decoded video frames.
+- Use `MediaMux` to combine already-encoded audio and video without re-encoding.
 - Inspect `lmflow check-config graph.yaml --json` for port and policy mistakes
   before running.

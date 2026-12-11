@@ -1,0 +1,25 @@
+# ImageSequenceRead -> ImageSequenceWrite
+# Run with task parameters, for example:
+# lmflow run lmflow/examples/cv/image_sequence.yaml --json -- \
+#   input_pattern='frames/frame_%04d.png' output_pattern='out/copy_%04d.png' \
+#   start=0 step=1 count=3 output_start=0 output_step=1
+nodes:
+  - name: read
+    kernel: ImageSequenceRead
+    output_ports: [image]
+    options:
+      pattern: "${input_pattern}"
+      start: ${start}
+      step: ${step}
+      count: ${count}
+      color_order: rgb
+
+  - name: write
+    kernel: ImageSequenceWrite
+    input_ports: [image]
+    options:
+      pattern: "${output_pattern}"
+      start: ${output_start}
+      step: ${output_step}
+      color_order: rgb
+      quality: 95
