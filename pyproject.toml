@@ -44,8 +44,8 @@ Documentation = "https://laomou.github.io/lm-flow/python/"
 minimum-version = "0.10"
 wheel.packages = ["lmflow/python/lmflow"]    # 纯 Python 包 lmflow/python/lmflow → wheel 的 lmflow/
 build-dir = "build/{wheel_tag}"              # 按 wheel tag 分目录,避免多 Python 版本互踩
-# Release wheels bundle FFmpeg/GPL components; ship their notices and source references.
-wheel.license-files = ["LICENSE", "third_party/ffmpeg-wheel/*", ".github/scripts/build_ffmpeg_for_wheels.sh"]
+# Wheels redistribute no FFmpeg binaries; media kernels are optional runtime plugins.
+wheel.license-files = ["LICENSE"]
 
 [tool.scikit-build.cmake]
 version = ">=3.18"
@@ -53,23 +53,21 @@ version = ">=3.18"
 [tool.scikit-build.cmake.define]
 LMFLOW_BUILD_PYTHON = "ON"                   # 让根 CMake 编 + 装 _lmflow 扩展
 
-# Linux/macOS wheels ship the optional audio/video kernels. The wheel build
-# provisions a minimal FFmpeg runtime below; auditwheel/delocate then bundle its
-# shared libraries, so installing pylmflow does not require a system FFmpeg.
-# Windows wheels remain FFmpeg-free until a Windows dependency build is added.
+# Linux/macOS wheels ship optional audio/video plugins. They are compiled against
+# FFmpeg 7.x headers but load compatible FFmpeg 7.x shared libraries from the
+# host at import time. Missing/incompatible FFmpeg leaves the base wheel usable.
+# Windows wheels remain FFmpeg-free until a Windows runtime loader is added.
 # A matching override replaces the whole cmake.define table, so each platform
 # override repeats LMFLOW_BUILD_PYTHON as well as setting the FFmpeg options.
 [[tool.scikit-build.overrides]]
 if.platform-system = "^linux$"
 cmake.define.LMFLOW_BUILD_PYTHON = "ON"
-cmake.define.LMFLOW_BUILD_FFMPEG_KERNELS = "ON"
-cmake.define.LMFLOW_BUILD_KERNEL_PLUGINS = "OFF"
+cmake.define.LMFLOW_BUILD_FFMPEG_PLUGINS = "ON"
 
 [[tool.scikit-build.overrides]]
 if.platform-system = "^darwin$"
 cmake.define.LMFLOW_BUILD_PYTHON = "ON"
-cmake.define.LMFLOW_BUILD_FFMPEG_KERNELS = "ON"
-cmake.define.LMFLOW_BUILD_KERNEL_PLUGINS = "OFF"
+cmake.define.LMFLOW_BUILD_FFMPEG_PLUGINS = "ON"
 
 # ---- 构建 wheel 的矩阵(cibuildwheel,见 .github/workflows/release.yml)----
 # 只发预编 wheel,不提供可源码编译的分发(pip 装不到匹配 wheel 时直接失败,而非本地编译)。
@@ -85,18 +83,18 @@ test-requires = ["numpy"]
 test-command = "python -m unittest discover -s {project}/lmflow/python/tests -v"
 
 [tool.cibuildwheel.linux]
-# 在 manylinux 容器内构建:装 rustup,并源码构建 wheel 自带的 FFmpeg 运行库。
-# auditwheel 会把 FFmpeg 共享库收进 wheel,用户无需系统安装 FFmpeg。
+# 在 manylinux 容器内构建:装 rustup,并用 FFmpeg 7.x 头文件编译可选媒体插件。
+# 插件在导入时加载系统 FFmpeg;wheel 本身不包含任何 FFmpeg 动态库。
 # 固定 manylinux_2_28(glibc 2.28):比 2014(glibc 2.17)更稳当地跑 Rust 工具链,
 # 仍兼容 2019 年以后的绝大多数发行版。
 manylinux-x86_64-image = "manylinux_2_28"
 before-all = "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal && bash .github/scripts/build_ffmpeg_for_wheels.sh"
-environment = { PATH = "$HOME/.cargo/bin:$PATH", PKG_CONFIG_PATH = "/opt/lmflow-ffmpeg/lib/pkgconfig:$PKG_CONFIG_PATH", LD_LIBRARY_PATH = "/opt/lmflow-ffmpeg/lib:$LD_LIBRARY_PATH" }
-# Tests must load the repaired copies inside the wheel, not the build prefix.
-test-environment = { LD_LIBRARY_PATH = "" }
+environment = { PATH = "$HOME/.cargo/bin:$PATH", PKG_CONFIG_PATH = "/opt/lmflow-ffmpeg/lib/pkgconfig:$PKG_CONFIG_PATH" }
+# Exercise the success path against the build prefix only in wheel tests.
+test-environment = { LD_LIBRARY_PATH = "/opt/lmflow-ffmpeg/lib", LMFLOW_FFMPEG_LIBRARY_DIR = "/opt/lmflow-ffmpeg/lib" }
 
 [tool.cibuildwheel.macos]
-# delocate 会把 FFmpeg 动态库收进 wheel;源码构建保证 macOS 11 部署目标一致。
+# 源码构建 FFmpeg 7.x 头文件;delocate 只应打包 LMFlow 核心动态库。
 before-all = "bash .github/scripts/build_ffmpeg_for_wheels.sh && (rustup --version || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal)"
-environment = { PATH = "$HOME/.cargo/bin:$PATH", MACOSX_DEPLOYMENT_TARGET = "11.0", PKG_CONFIG_PATH = "$HOME/.lmflow-ffmpeg/lib/pkgconfig:$PKG_CONFIG_PATH", DYLD_LIBRARY_PATH = "$HOME/.lmflow-ffmpeg/lib:$DYLD_LIBRARY_PATH" }
-test-environment = { DYLD_LIBRARY_PATH = "" }
+environment = { PATH = "$HOME/.cargo/bin:$PATH", MACOSX_DEPLOYMENT_TARGET = "11.0", PKG_CONFIG_PATH = "$HOME/.lmflow-ffmpeg/lib/pkgconfig:$PKG_CONFIG_PATH" }
+test-environment = { DYLD_LIBRARY_PATH = "$HOME/.lmflow-ffmpeg/lib", LMFLOW_FFMPEG_LIBRARY_DIR = "$HOME/.lmflow-ffmpeg/lib" }

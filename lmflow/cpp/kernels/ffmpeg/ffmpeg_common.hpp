@@ -1,7 +1,7 @@
 // ffmpeg_common.hpp — shared FFmpeg utilities for optional audio/video kernels.
 //
 // This header is internal to cpp/kernels and is only compiled when
-// LMFLOW_BUILD_FFMPEG_KERNELS=ON or LMFLOW_BUILD_FFMPEG_PLUGINS=ON.
+// LMFLOW_BUILD_FFMPEG_PLUGINS=ON.
 // The default LMFlow SDK stays FFmpeg-free.
 #ifndef LMFLOW_CPP_KERNELS_FFMPEG_FFMPEG_COMMON_HPP_
 #define LMFLOW_CPP_KERNELS_FFMPEG_FFMPEG_COMMON_HPP_
@@ -37,6 +37,10 @@ extern "C" {
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
 }
+
+#ifdef LMFLOW_FFMPEG_RUNTIME_LOADER
+#include "ffmpeg_runtime.hpp"
+#endif
 
 namespace lmflow::ffmpeg {
 

@@ -1,36 +1,26 @@
 # FFmpeg audio/video examples
 
 These graphs use the optional C++ kernels under `lmflow/cpp/kernels/audio` and
-`lmflow/cpp/kernels/video`. FFmpeg 5.1 or newer is **not vendored**: install it on
-the build host and target machine.
+`lmflow/cpp/kernels/video`. FFmpeg is **not vendored**: native builds require FFmpeg
+5.1 or newer on the build host and target machine; Python plugin builds use FFmpeg 7.x.
 
 ## Build
 
-Linux (Debian/Ubuntu) example:
+The default build remains FFmpeg-free. CLI builds always load the 23 base/image C++
+kernels from `liblmflow_cpp_plugin`; the CLI executable itself contains only Rust
+`FileSource`/`FileSink`.
 
-```bash
-sudo apt install ffmpeg libavformat-dev libavcodec-dev libavdevice-dev \
-  libswresample-dev libswscale-dev pkg-config
-cmake -B build -DCMAKE_BUILD_TYPE=Release \
-  -DLMFLOW_BUILD_KERNELS=ON -DLMFLOW_BUILD_FFMPEG_KERNELS=ON \
-  -DLMFLOW_BUILD_KERNEL_PLUGINS=OFF -DLMFLOW_BUILD_CLI=ON
-cmake --build build
-```
-
-The default `LMFLOW_BUILD_FFMPEG_KERNELS=OFF` and
-`LMFLOW_BUILD_FFMPEG_PLUGINS=OFF` build remains FFmpeg-free. CLI builds still load the
-23 base/image C++ kernels from the default `liblmflow_cpp_plugin`; the CLI executable
-itself contains only Rust `FileSource`/`FileSink`.
-
-### Recommended: FFmpeg plugin pack
+### FFmpeg plugin pack
 
 Build the media operators as separate loadable plugins while keeping the CLI
 itself FFmpeg-free:
 
 ```bash
+# Linux (Debian/Ubuntu)
+sudo apt install ffmpeg libavformat-dev libavcodec-dev libavdevice-dev \
+  libswresample-dev libswscale-dev pkg-config
 cmake -B build-plugins -DCMAKE_BUILD_TYPE=Release \
-  -DLMFLOW_BUILD_KERNELS=ON -DLMFLOW_BUILD_FFMPEG_PLUGINS=ON \
-  -DLMFLOW_BUILD_CLI=ON
+  -DLMFLOW_BUILD_FFMPEG_PLUGINS=ON -DLMFLOW_BUILD_CLI=ON
 cmake --build build-plugins
 cmake --install build-plugins --prefix /opt/lmflow
 /opt/lmflow/bin/lmflow kernels --json
@@ -38,11 +28,8 @@ cmake --install build-plugins --prefix /opt/lmflow
 
 This installs `liblmflow_cpp_plugin`, `liblmflow_audio_plugin`, and
 `liblmflow_video_plugin` (platform suffixes vary) under `bin/kernels/`. The CLI
-discovers them next to the executable. `LMFLOW_BUILD_FFMPEG_PLUGINS` requires the
-default `LMFLOW_BUILD_KERNEL_PLUGINS=ON` mode and is mutually exclusive with
-`LMFLOW_BUILD_FFMPEG_KERNELS`. The static FFmpeg mode remains available for hosts
-that link the bundled kernel archive directly; it requires
-`LMFLOW_BUILD_KERNEL_PLUGINS=OFF`.
+discovers them next to the executable. `LMFLOW_BUILD_FFMPEG_PLUGINS` requires at least
+one enabled plugin host (`LMFLOW_BUILD_CLI` or `LMFLOW_BUILD_PYTHON`).
 
 The test build adds `ffmpeg_graph_test`, `ffmpeg_plugin_fixture`, and
 `ffmpeg_plugin_cli`; the latter runs real WAV/MP3 and H.264/H.265 conversions
@@ -51,6 +38,36 @@ through the installed-layout CLI and plugin pack:
 ```bash
 ctest --test-dir build-plugins -R 'ffmpeg_(graph_test|plugin_fixture|plugin_cli)' --output-on-failure
 ```
+
+## Python wheels and runtime plugins
+
+Linux/macOS wheels include the ten media operators as optional plugins. Install a compatible
+FFmpeg 7.x runtime with the codecs used by your graphs (including `libx264`, `libx265`, and
+`libmp3lame` for the bundled encoding tests):
+
+```bash
+# Debian/Ubuntu: choose a package source that provides FFmpeg 7.x.
+sudo apt install ffmpeg
+# macOS
+brew install ffmpeg
+```
+
+For a nonstandard library location, set `LMFLOW_FFMPEG_LIBRARY_DIR` before importing:
+
+```python
+import lmflow
+
+if lmflow.has_ffmpeg_kernels():
+    print("media kernels ready")
+else:
+    print(lmflow.ffmpeg_kernel_load_error())
+```
+
+Missing or incompatible FFmpeg does not prevent importing the base package.
+`LMFLOW_DISABLE_FFMPEG_KERNELS=1` skips plugin loading. To build the plugins from source,
+configure with `LMFLOW_BUILD_PYTHON=ON LMFLOW_BUILD_FFMPEG_PLUGINS=ON` and
+FFmpeg 7.x development files visible to `pkg-config`. The resulting extension and plugins
+have no link-time FFmpeg dependency.
 
 ## Release binaries and runtime dependencies
 

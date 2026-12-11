@@ -31,18 +31,10 @@ option(LMFLOW_BUILD_TESTS  "Build C++ tests"                          ON)
 option(LMFLOW_BUILD_BENCHMARKS "Build native performance benchmarks" OFF)
 option(LMFLOW_BUILD_PYTHON "Build the pybind11 Python extension"      OFF)
 option(LMFLOW_WITH_CV_TEST "Compile the CV test kernel into _lmflow"  OFF)
-option(LMFLOW_BUILD_KERNELS "Build the bundled C++ kernels"               ON)
 option(LMFLOW_BUILD_CLI     "Build the lmflow command-line interface" OFF)
-# CLI builds with kernels load them from bin/kernels by default. SDK/Python builds
-# and kernel-free CLI builds keep the legacy static/no-kernel behavior.
-if(LMFLOW_BUILD_CLI AND LMFLOW_BUILD_KERNELS)
-  set(_lmflow_default_kernel_plugins ON)
-else()
-  set(_lmflow_default_kernel_plugins OFF)
-endif()
-option(LMFLOW_BUILD_KERNEL_PLUGINS "Build bundled C++ kernels as CLI plugins" ${_lmflow_default_kernel_plugins})
-option(LMFLOW_BUILD_FFMPEG_KERNELS "Build optional FFmpeg audio/video kernels" OFF)
-option(LMFLOW_BUILD_FFMPEG_PLUGINS "Build optional FFmpeg audio/video kernels as CLI plugins" OFF)
+# Bundled base/image kernels are always plugins. FFmpeg media kernels are optional
+# plugins too; there is no separate static-kernel build mode.
+option(LMFLOW_BUILD_FFMPEG_PLUGINS "Build optional FFmpeg audio/video kernel plugins" OFF)
 option(LMFLOW_BUILD_OPENCV_ADAPTER "Build/install the optional OpenCV adapter" OFF)
 option(LMFLOW_BUILD_OPENCL_ADAPTER "Build/install the optional OpenCL adapter" OFF)
 option(LMFLOW_BUILD_VULKAN_ADAPTER "Build/install the optional Vulkan adapter" OFF)

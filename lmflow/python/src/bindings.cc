@@ -39,6 +39,7 @@
 #include <unordered_map>
 
 #include "lmflow/flow.h"
+#include "kernel_plugin.h"
 
 namespace py = pybind11;
 
@@ -1158,14 +1159,14 @@ PYBIND11_MODULE(_lmflow, m) {
   m.attr("CLOSE_CANCELLED") = static_cast<int>(LMFLOW_CLOSE_CANCELLED);
 
   m.def("abi_version", &lmflow_abi_version);
-  m.def("has_ffmpeg_kernels", []() -> bool {
-#ifdef LMFLOW_WITH_FFMPEG_KERNELS
-    return true;
-#else
-    return false;
-#endif
-  },
-        "Whether this extension bundles the optional FFmpeg audio/video kernels.");
+  m.def("load_kernels", &lmflow::LoadKernelPlugins,
+        py::arg("directory"), py::arg("load_ffmpeg") = true,
+        "Load the bundled base/image plugin and optional FFmpeg plugins.");
+  m.def("has_ffmpeg_kernels", &lmflow::HasFfmpegKernels,
+        "Whether optional FFmpeg audio/video kernels were loaded successfully.");
+  m.def("ffmpeg_kernel_load_error",
+        []() { return lmflow::FfmpegKernelLoadError(); },
+        "Return the last optional FFmpeg kernel plugin load error, if any.");
 #ifdef LMFLOW_WITH_CV_TEST
   m.def("register_cv_test_kernels", [] { lmflow_register_cv_test_kernels(); },
         "Test-only: register the CV kernel (CvInvertTest); present only when the extension is built with --with-cv-test");

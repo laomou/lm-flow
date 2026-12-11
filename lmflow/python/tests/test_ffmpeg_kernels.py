@@ -1,7 +1,8 @@
-"""End-to-end tests for the bundled FFmpeg audio/video kernels.
+"""End-to-end tests for the optional FFmpeg audio/video kernel plugins.
 
-Linux/macOS wheels include these kernels and their FFmpeg runtime. Other builds
-skip the tests instead of requiring an external FFmpeg installation.
+Linux/macOS wheels load compatible FFmpeg 7.x libraries from the host at import
+time. Missing/incompatible FFmpeg only skips these media tests; base kernels
+remain usable and other platforms/builds skip the same way.
 """
 
 import unittest

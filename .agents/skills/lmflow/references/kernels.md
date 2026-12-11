@@ -52,9 +52,10 @@ case-sensitive.
 ### Optional FFmpeg audio/video kernels
 
 Install an FFmpeg-enabled release, or build with `LMFLOW_BUILD_FFMPEG_PLUGINS=ON`
-after installing the target-platform FFmpeg development libraries. Static SDK
-builds can instead use `LMFLOW_BUILD_FFMPEG_KERNELS=ON` with
-`LMFLOW_BUILD_KERNEL_PLUGINS=OFF`. Confirm the names with `lmflow kernels --json`.
+after installing the target-platform FFmpeg development libraries. CLI media
+kernels load as plugins; Python wheels load compatible host FFmpeg 7.x libraries
+at runtime and skip media kernels when unavailable. Confirm the names with
+`lmflow kernels --json`.
 
 | Kernel | Purpose |
 |---|---|

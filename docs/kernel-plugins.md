@@ -37,16 +37,42 @@ custom type descriptors are idempotent; conflicting descriptors are rejected.
 
 ## Bundled C++ kernels
 
-When `LMFLOW_BUILD_CLI=ON` and `LMFLOW_BUILD_KERNELS=ON`, CMake defaults `LMFLOW_BUILD_KERNEL_PLUGINS` to `ON`. The CLI then
-contains only the Rust `FileSource` and `FileSink` host adapters; all 23 bundled base/image C++
-kernels are compiled into `kernels/liblmflow_cpp_plugin` beside the executable. Moving or copying
-the CLI without that directory removes the C++ kernel inventory. Set
-`LMFLOW_BUILD_KERNEL_PLUGINS=OFF` to restore the legacy statically linked CLI.
+When `LMFLOW_BUILD_CLI=ON`, the CLI contains only the Rust `FileSource` and `FileSink` host adapters;
+all 23 bundled base/image C++ kernels are always compiled into `kernels/liblmflow_cpp_plugin`
+beside the executable. Moving or copying the CLI without that directory removes the C++ kernel
+inventory. There is no statically linked CLI mode.
 
-Plugin mode changes only the CLI packaging boundary. The static `lmflow_kernels.a` target is still
-built and installed for C/C++ SDK and Python consumers, preserving direct static registration.
-Optional FFmpeg kernels remain separate `liblmflow_audio_plugin` and `liblmflow_video_plugin`
-modules when `LMFLOW_BUILD_FFMPEG_PLUGINS=ON`.
+The static `lmflow_kernels.a` target is still built and installed as the explicit
+`lmflow::kernels` target for C/C++ SDK consumers that want direct static registration. It is not
+linked into `lmflow::lmflow`, the Python extension, or the CLI. Optional FFmpeg kernels remain
+separate `liblmflow_audio_plugin` and `liblmflow_video_plugin` modules when
+`LMFLOW_BUILD_FFMPEG_PLUGINS=ON`.
+
+## Bundled Python base kernels
+
+When `LMFLOW_BUILD_PYTHON=ON`, `_lmflow` links the shared LMFlow core and loads the same bundled
+base/image kernels from `liblmflow_cpp_plugin` at import time. This base plugin is required: a
+missing or incompatible plugin fails `import lmflow` with a clear diagnostic. FFmpeg media
+plugins are the only optional kernel plugins.
+
+## Optional Python FFmpeg plugins
+
+When `LMFLOW_BUILD_PYTHON=ON`, `LMFLOW_BUILD_FFMPEG_PLUGINS=ON` builds `liblmflow_ffmpeg_audio_plugin` and
+`liblmflow_ffmpeg_video_plugin` under the Python package's `kernels/` directory. The extension
+links the shared LMFlow core, and the plugins use the same C ABI as CLI plugins. Unlike the CLI,
+Python treats only these FFmpeg plugins as optional: each is attempted independently, and a
+loader, ABI, registration, or FFmpeg failure is recorded without failing `import lmflow`.
+
+These plugins are compiled against FFmpeg 7.x headers but have no link-time FFmpeg dependency.
+At registration time they resolve versioned FFmpeg 7.x shared libraries with `dlopen`/`dlsym`,
+validate all required symbols and ABI major versions, and retain the handles for the process
+lifetime. `lmflow.has_ffmpeg_kernels()` reports whether either plugin loaded;
+`lmflow.ffmpeg_kernel_load_error()` returns diagnostics, including partial-load failures.
+`LMFLOW_FFMPEG_LIBRARY_DIR` adds a nonstandard runtime search directory, while
+`LMFLOW_DISABLE_FFMPEG_KERNELS=1` skips loading entirely.
+
+If FFmpeg 7.x development files are not found during configuration, CMake warns and disables this
+option, producing a base extension without the media plugins.
 
 ## Authoring a C++ plugin
 

@@ -3,23 +3,30 @@
 
 set(_lmflow_optimized "$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>")
 
-if((LMFLOW_BUILD_FFMPEG_KERNELS OR LMFLOW_BUILD_FFMPEG_PLUGINS) AND NOT LMFLOW_BUILD_KERNELS)
-  message(FATAL_ERROR "LMFLOW_BUILD_FFMPEG_KERNELS and LMFLOW_BUILD_FFMPEG_PLUGINS require LMFLOW_BUILD_KERNELS=ON")
+set(_lmflow_build_python_ffmpeg_plugins OFF)
+set(_lmflow_build_cli_ffmpeg_plugins OFF)
+
+# Python loads the bundled base/image kernels from a plugin too. Plugins resolve
+# the host engine at runtime, so the Python extension needs the shared engine.
+if(LMFLOW_BUILD_PYTHON AND NOT LMFLOW_BUILD_SHARED_LIBS)
+  message(FATAL_ERROR "LMFLOW_BUILD_PYTHON requires LMFLOW_BUILD_SHARED_LIBS=ON")
 endif()
-if(LMFLOW_BUILD_KERNEL_PLUGINS AND NOT LMFLOW_BUILD_KERNELS)
-  message(FATAL_ERROR "LMFLOW_BUILD_KERNEL_PLUGINS requires LMFLOW_BUILD_KERNELS=ON")
-endif()
-if(LMFLOW_BUILD_KERNEL_PLUGINS AND NOT LMFLOW_BUILD_CLI)
-  message(FATAL_ERROR "LMFLOW_BUILD_KERNEL_PLUGINS requires LMFLOW_BUILD_CLI=ON")
-endif()
-if(LMFLOW_BUILD_FFMPEG_KERNELS AND LMFLOW_BUILD_FFMPEG_PLUGINS)
-  message(FATAL_ERROR "LMFLOW_BUILD_FFMPEG_KERNELS and LMFLOW_BUILD_FFMPEG_PLUGINS are mutually exclusive")
-endif()
-if(LMFLOW_BUILD_FFMPEG_KERNELS AND LMFLOW_BUILD_KERNEL_PLUGINS)
-  message(FATAL_ERROR "LMFLOW_BUILD_FFMPEG_KERNELS requires LMFLOW_BUILD_KERNEL_PLUGINS=OFF")
-endif()
-if(LMFLOW_BUILD_FFMPEG_PLUGINS AND NOT LMFLOW_BUILD_KERNEL_PLUGINS)
-  message(FATAL_ERROR "LMFLOW_BUILD_FFMPEG_PLUGINS requires LMFLOW_BUILD_KERNEL_PLUGINS=ON")
+
+if(LMFLOW_BUILD_FFMPEG_PLUGINS)
+  if(LMFLOW_BUILD_PYTHON)
+    if(WIN32)
+      message(FATAL_ERROR "Python FFmpeg plugins are currently supported on Linux/macOS only")
+    endif()
+    set(_lmflow_build_python_ffmpeg_plugins ON)
+  endif()
+  if(LMFLOW_BUILD_CLI)
+    set(_lmflow_build_cli_ffmpeg_plugins ON)
+  endif()
+  if(NOT _lmflow_build_python_ffmpeg_plugins AND
+     NOT _lmflow_build_cli_ffmpeg_plugins)
+    message(FATAL_ERROR
+      "LMFLOW_BUILD_FFMPEG_PLUGINS requires LMFLOW_BUILD_PYTHON=ON or LMFLOW_BUILD_CLI=ON")
+  endif()
 endif()
 
 if(MSVC)
@@ -141,54 +148,75 @@ function(_lmflow_add_windows_exports target)
   target_sources(${target} PRIVATE "${_def}")
 endfunction()
 
-if(LMFLOW_BUILD_KERNELS)
-  file(GLOB _lmflow_kernel_sources CONFIGURE_DEPENDS
-       "${LMFLOW_SRC}/cpp/kernels/*.cc"
-       "${LMFLOW_SRC}/cpp/kernels/cv/*.cc")
-  set(_lmflow_base_kernel_sources ${_lmflow_kernel_sources})
-  if(LMFLOW_BUILD_FFMPEG_KERNELS OR LMFLOW_BUILD_FFMPEG_PLUGINS)
-    find_package(PkgConfig REQUIRED)
-    pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
-      libavformat>=59 libavcodec>=59 libavutil>=57 libavdevice>=59
-      libswresample>=4 libswscale>=5)
-  endif()
-  if(LMFLOW_BUILD_FFMPEG_KERNELS)
-    file(GLOB _lmflow_ffmpeg_sources CONFIGURE_DEPENDS
-         "${LMFLOW_SRC}/cpp/kernels/audio/*.cc"
-         "${LMFLOW_SRC}/cpp/kernels/video/*.cc")
-    list(APPEND _lmflow_kernel_sources ${_lmflow_ffmpeg_sources})
-  endif()
-  add_library(lmflow_kernels_archive STATIC ${_lmflow_kernel_sources})
-  set_target_properties(lmflow_kernels_archive PROPERTIES
-    OUTPUT_NAME lmflow_kernels
-    POSITION_INDEPENDENT_CODE ON)
-  target_include_directories(lmflow_kernels_archive
-    PUBLIC
-      "$<BUILD_INTERFACE:${LMFLOW_SRC}/include>"
-      "$<INSTALL_INTERFACE:include>"
-    PRIVATE
-      "${LMFLOW_ROOT}/third_party/stb"
-      "${LMFLOW_SRC}/cpp/kernels")
-  if(LMFLOW_BUILD_FFMPEG_KERNELS)
-    target_link_libraries(lmflow_kernels_archive PUBLIC PkgConfig::FFMPEG)
-  endif()
-  target_link_libraries(lmflow_kernels_archive PUBLIC lmflow_core_static)
-  add_dependencies(lmflow_kernels_archive flow_engine)
+file(GLOB _lmflow_base_kernel_sources CONFIGURE_DEPENDS
+     "${LMFLOW_SRC}/cpp/kernels/*.cc"
+     "${LMFLOW_SRC}/cpp/kernels/cv/*.cc")
 
-  # Keep the ABI/macro assertions under compilation without registering
-  # AbiProbeKernel in the default runtime registry.
-  add_library(lmflow_abi_assert OBJECT "${LMFLOW_SRC}/cpp/abi_assert.cc")
-  target_include_directories(lmflow_abi_assert PRIVATE "${LMFLOW_SRC}/include")
-  add_dependencies(lmflow_abi_assert flow_engine)
-  add_dependencies(lmflow_kernels_archive lmflow_abi_assert)
-
-  add_library(lmflow_kernels INTERFACE)
-  _lmflow_interface_whole_archive(lmflow_kernels lmflow_kernels_archive)
-  target_include_directories(lmflow_kernels INTERFACE
-    "$<BUILD_INTERFACE:${LMFLOW_SRC}/include>"
-    "$<INSTALL_INTERFACE:include>")
-  add_library(lmflow::kernels ALIAS lmflow_kernels)
+if(_lmflow_build_python_ffmpeg_plugins)
+  # Python plugins load the user's FFmpeg at runtime. They are compiled against
+  # FFmpeg 7.x, but Python-only source builds remain usable when those
+  # development files are unavailable (or when only an older ABI is installed).
+  # When CLI plugins are also requested, fall back to their FFmpeg 5.1+ minimum
+  # and disable only the Python plugins if FFmpeg 7.x is unavailable.
+  find_package(PkgConfig QUIET)
+  if(PKG_CONFIG_FOUND)
+    pkg_check_modules(FFMPEG QUIET IMPORTED_TARGET
+      libavformat>=61 libavcodec>=61 libavutil>=59 libavdevice>=61
+      libswresample>=5 libswscale>=8)
+  endif()
+  if(NOT FFMPEG_FOUND OR
+     FFMPEG_libavformat_VERSION VERSION_GREATER_EQUAL 62 OR
+     FFMPEG_libavcodec_VERSION VERSION_GREATER_EQUAL 62 OR
+     FFMPEG_libavutil_VERSION VERSION_GREATER_EQUAL 60 OR
+     FFMPEG_libavdevice_VERSION VERSION_GREATER_EQUAL 62 OR
+     FFMPEG_libswresample_VERSION VERSION_GREATER_EQUAL 6 OR
+     FFMPEG_libswscale_VERSION VERSION_GREATER_EQUAL 9)
+    if(_lmflow_build_cli_ffmpeg_plugins)
+      find_package(PkgConfig REQUIRED)
+      pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
+        libavformat>=59 libavcodec>=59 libavutil>=57 libavdevice>=59
+        libswresample>=4 libswscale>=5)
+    endif()
+    message(WARNING
+      "FFmpeg 7.x development libraries not found; Python FFmpeg kernels disabled")
+    set(_lmflow_build_python_ffmpeg_plugins OFF)
+  endif()
+elseif(_lmflow_build_cli_ffmpeg_plugins)
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
+    libavformat>=59 libavcodec>=59 libavutil>=57 libavdevice>=59
+    libswresample>=4 libswscale>=5)
 endif()
+
+# Static SDK consumers may still opt into the bundled kernel archive explicitly;
+# CLI and Python hosts always load the same implementations from plugins.
+add_library(lmflow_kernels_archive STATIC ${_lmflow_base_kernel_sources})
+set_target_properties(lmflow_kernels_archive PROPERTIES
+  OUTPUT_NAME lmflow_kernels
+  POSITION_INDEPENDENT_CODE ON)
+target_include_directories(lmflow_kernels_archive
+  PUBLIC
+    "$<BUILD_INTERFACE:${LMFLOW_SRC}/include>"
+    "$<INSTALL_INTERFACE:include>"
+  PRIVATE
+    "${LMFLOW_ROOT}/third_party/stb"
+    "${LMFLOW_SRC}/cpp/kernels")
+target_link_libraries(lmflow_kernels_archive PUBLIC lmflow_core_static)
+add_dependencies(lmflow_kernels_archive flow_engine)
+
+# Keep the ABI/macro assertions under compilation without registering
+# AbiProbeKernel in the default runtime registry.
+add_library(lmflow_abi_assert OBJECT "${LMFLOW_SRC}/cpp/abi_assert.cc")
+target_include_directories(lmflow_abi_assert PRIVATE "${LMFLOW_SRC}/include")
+add_dependencies(lmflow_abi_assert flow_engine)
+add_dependencies(lmflow_kernels_archive lmflow_abi_assert)
+
+add_library(lmflow_kernels INTERFACE)
+_lmflow_interface_whole_archive(lmflow_kernels lmflow_kernels_archive)
+target_include_directories(lmflow_kernels INTERFACE
+  "$<BUILD_INTERFACE:${LMFLOW_SRC}/include>"
+  "$<INSTALL_INTERFACE:include>")
+add_library(lmflow::kernels ALIAS lmflow_kernels)
 
 if(LMFLOW_BUILD_SHARED_LIBS)
   add_library(lmflow_core_shared SHARED "${LMFLOW_ROOT}/cmake/lmflow_link.cc")
@@ -202,6 +230,90 @@ if(LMFLOW_BUILD_SHARED_LIBS)
   _lmflow_add_windows_exports(lmflow_core_shared)
   add_library(lmflow::core ALIAS lmflow_core_shared)
 
+  if(LMFLOW_BUILD_PYTHON)
+    # The Python extension is only a thin host: bundled base/image kernels are
+    # loaded from the same plugin model used by the CLI.
+    function(_lmflow_add_python_kernel_plugin target entry)
+      add_library(${target} MODULE "${entry}" ${ARGN})
+      set_target_properties(${target} PROPERTIES
+        PREFIX "lib"
+        OUTPUT_NAME "${target}"
+        POSITION_INDEPENDENT_CODE ON
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/python"
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/python")
+      if(WIN32)
+        set_property(TARGET ${target} PROPERTY PREFIX "")
+      endif()
+      target_compile_features(${target} PRIVATE cxx_std_17)
+      target_compile_definitions(${target} PRIVATE LMFLOW_KERNEL_PLUGIN=1)
+      target_include_directories(${target} PRIVATE
+        "${LMFLOW_SRC}/include"
+        "${LMFLOW_SRC}/cpp/plugins"
+        "${LMFLOW_SRC}/cpp/kernels"
+        "${LMFLOW_ROOT}/third_party/stb")
+      target_link_libraries(${target} PRIVATE lmflow::core ${CMAKE_DL_LIBS})
+      if(APPLE)
+        set_property(TARGET ${target} PROPERTY SUFFIX ".dylib")
+        set_property(TARGET ${target} PROPERTY INSTALL_RPATH "@loader_path")
+      elseif(UNIX)
+        set_property(TARGET ${target} PROPERTY INSTALL_RPATH "$ORIGIN")
+        set_property(TARGET ${target} PROPERTY BUILD_RPATH_USE_ORIGIN TRUE)
+      endif()
+    endfunction()
+
+    _lmflow_add_python_kernel_plugin(lmflow_python_cpp_plugin
+      "${LMFLOW_SRC}/cpp/plugins/bundled.cc"
+      ${_lmflow_base_kernel_sources})
+    set_target_properties(lmflow_python_cpp_plugin PROPERTIES
+      OUTPUT_NAME "lmflow_cpp_plugin")
+  endif()
+
+  if(_lmflow_build_python_ffmpeg_plugins)
+    # Python FFmpeg kernels are optional plugins. They use the shared engine and
+    # load the user's FFmpeg 7.x libraries at registration time, so neither the
+    # extension nor these plugins has a link-time FFmpeg dependency.
+    file(GLOB _lmflow_python_audio_plugin_sources CONFIGURE_DEPENDS
+         "${LMFLOW_SRC}/cpp/kernels/audio/*.cc")
+    file(GLOB _lmflow_python_video_plugin_sources CONFIGURE_DEPENDS
+         "${LMFLOW_SRC}/cpp/kernels/video/*.cc")
+
+    function(_lmflow_add_python_ffmpeg_plugin target entry)
+      add_library(${target} MODULE "${entry}" ${ARGN})
+      set_target_properties(${target} PROPERTIES
+        PREFIX "lib"
+        OUTPUT_NAME "${target}"
+        POSITION_INDEPENDENT_CODE ON
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/python/kernels")
+      target_compile_features(${target} PRIVATE cxx_std_17)
+      target_compile_definitions(${target} PRIVATE
+        LMFLOW_KERNEL_PLUGIN=1 LMFLOW_FFMPEG_RUNTIME_LOADER=1)
+      target_include_directories(${target} PRIVATE
+        "${LMFLOW_SRC}/include"
+        "${LMFLOW_SRC}/cpp/plugins"
+        "${LMFLOW_SRC}/cpp/kernels"
+        "${LMFLOW_ROOT}/third_party/stb"
+        ${FFMPEG_INCLUDE_DIRS})
+      target_compile_options(${target} PRIVATE ${FFMPEG_CFLAGS_OTHER})
+      target_link_libraries(${target} PRIVATE lmflow::core ${CMAKE_DL_LIBS})
+      if(APPLE)
+        set_property(TARGET ${target} PROPERTY SUFFIX ".dylib")
+        set_property(TARGET ${target} PROPERTY INSTALL_RPATH "@loader_path/..")
+      else()
+        set_property(TARGET ${target} PROPERTY INSTALL_RPATH "$ORIGIN/..")
+        set_property(TARGET ${target} PROPERTY BUILD_RPATH_USE_ORIGIN TRUE)
+      endif()
+    endfunction()
+
+    _lmflow_add_python_ffmpeg_plugin(lmflow_ffmpeg_audio_plugin
+      "${LMFLOW_SRC}/cpp/plugins/ffmpeg_audio.cc"
+      "${LMFLOW_SRC}/cpp/plugins/ffmpeg_runtime.cc"
+      ${_lmflow_python_audio_plugin_sources})
+    _lmflow_add_python_ffmpeg_plugin(lmflow_ffmpeg_video_plugin
+      "${LMFLOW_SRC}/cpp/plugins/ffmpeg_video.cc"
+      "${LMFLOW_SRC}/cpp/plugins/ffmpeg_runtime.cc"
+      ${_lmflow_python_video_plugin_sources})
+  endif()
+
   add_library(lmflow_complete SHARED "${LMFLOW_ROOT}/cmake/lmflow_link.cc")
   set_target_properties(lmflow_complete PROPERTIES
     OUTPUT_NAME lmflow)
@@ -209,11 +321,7 @@ if(LMFLOW_BUILD_SHARED_LIBS)
     "$<BUILD_INTERFACE:${LMFLOW_SRC}/include>"
     "$<INSTALL_INTERFACE:include>")
   add_dependencies(lmflow_complete flow_engine)
-  if(LMFLOW_BUILD_KERNELS)
-    _lmflow_whole_archive(lmflow_complete lmflow_core_static lmflow_kernels_archive)
-  else()
-    _lmflow_whole_archive(lmflow_complete lmflow_core_static)
-  endif()
+  _lmflow_whole_archive(lmflow_complete lmflow_core_static)
   _lmflow_add_windows_exports(lmflow_complete)
 else()
   add_library(lmflow_core INTERFACE)
@@ -221,9 +329,6 @@ else()
   add_library(lmflow::core ALIAS lmflow_core)
 
   add_library(lmflow_complete INTERFACE)
-  if(LMFLOW_BUILD_KERNELS)
-    target_link_libraries(lmflow_complete INTERFACE lmflow_kernels)
-  endif()
   target_link_libraries(lmflow_complete INTERFACE lmflow_core_static)
 endif()
 
@@ -241,59 +346,22 @@ if(LMFLOW_BUILD_CLI)
   set(_lmflow_cli_binary
       "${_lmflow_cli_profile_dir}/$<IF:${_lmflow_optimized},release,debug>/lmflow${CMAKE_EXECUTABLE_SUFFIX}")
   set(_lmflow_cli_env "CARGO_TARGET_DIR=${_lmflow_cli_target_dir}")
-  set(_lmflow_cli_ffmpeg_env)
   if(WIN32)
     # Plugins built on Windows import the host C ABI from lmflow.exe.
     set(_lmflow_cli_import_lib
         "${_lmflow_cli_profile_dir}/$<IF:${_lmflow_optimized},release,debug>/lmflow_cli.lib")
     list(APPEND _lmflow_cli_env "LMFLOW_CLI_IMPORT_LIB=${_lmflow_cli_import_lib}")
   endif()
-  set(_lmflow_cli_depends)
-  if(LMFLOW_BUILD_KERNELS AND NOT LMFLOW_BUILD_KERNEL_PLUGINS)
-    list(APPEND _lmflow_cli_env
-         "LMFLOW_KERNELS_ARCHIVE=$<TARGET_FILE:lmflow_kernels_archive>")
-    if(NOT MSVC)
-      if(APPLE)
-        set(_lmflow_cli_cxx_runtime c++)
-      else()
-        set(_lmflow_cli_cxx_runtime stdc++)
-      endif()
-      list(APPEND _lmflow_cli_env "LMFLOW_CXX_RUNTIME=${_lmflow_cli_cxx_runtime}")
-    endif()
-    if(LMFLOW_BUILD_FFMPEG_KERNELS)
-      set(_lmflow_ffmpeg_libs "${FFMPEG_LIBRARIES}")
-      set(_lmflow_ffmpeg_search "${FFMPEG_LIBRARY_DIRS}")
-      # Pass path lists through files rather than environment values so Windows
-      # install paths such as "C:/Program Files/ffmpeg/lib/avcodec.lib" keep
-      # their spaces without breaking generated Makefiles.
-      string(REPLACE ";" "\n" _lmflow_ffmpeg_libs "${_lmflow_ffmpeg_libs}")
-      string(REPLACE ";" "\n" _lmflow_ffmpeg_search "${_lmflow_ffmpeg_search}")
-      set(_lmflow_ffmpeg_libs_file
-          "${CMAKE_CURRENT_BINARY_DIR}/lmflow_ffmpeg_libs.txt")
-      set(_lmflow_ffmpeg_search_file
-          "${CMAKE_CURRENT_BINARY_DIR}/lmflow_ffmpeg_search.txt")
-      file(GENERATE OUTPUT "${_lmflow_ffmpeg_libs_file}"
-           CONTENT "${_lmflow_ffmpeg_libs}\n")
-      file(GENERATE OUTPUT "${_lmflow_ffmpeg_search_file}"
-           CONTENT "${_lmflow_ffmpeg_search}\n")
-      list(APPEND _lmflow_cli_ffmpeg_env
-        "LMFLOW_FFMPEG_LIBS_FILE=${_lmflow_ffmpeg_libs_file}"
-        "LMFLOW_FFMPEG_SEARCH_FILE=${_lmflow_ffmpeg_search_file}")
-    endif()
-    list(APPEND _lmflow_cli_depends lmflow_kernels_archive)
-  endif()
-
   add_custom_target(lmflow_cli ALL
     BYPRODUCTS "${_lmflow_cli_binary}"
-    COMMAND ${CMAKE_COMMAND} -E env ${_lmflow_cli_env} ${_lmflow_cli_ffmpeg_env}
+    COMMAND ${CMAKE_COMMAND} -E env ${_lmflow_cli_env}
             ${CARGO} build "$<${_lmflow_optimized}:--release>"
             ${_lmflow_rust_target_args} --bin lmflow
     WORKING_DIRECTORY "${LMFLOW_SRC}/cli"
-    DEPENDS ${_lmflow_cli_depends}
     COMMENT "cargo build ($<IF:${_lmflow_optimized},release,dev> profile) — lmflow CLI"
     COMMAND_EXPAND_LISTS VERBATIM USES_TERMINAL)
 endif()
-if(LMFLOW_BUILD_KERNEL_PLUGINS)
+if(LMFLOW_BUILD_CLI)
   # Compile the existing kernel implementations with deferred registration. The
   # plugin resolves lmflow_* from the host executable instead of linking a second
   # copy of the engine. Build-tree output sits beside the CLI so its default
@@ -338,7 +406,7 @@ if(LMFLOW_BUILD_KERNEL_PLUGINS)
     "${LMFLOW_SRC}/cpp/plugins/bundled.cc" FALSE
     ${_lmflow_base_kernel_sources})
 
-  if(LMFLOW_BUILD_FFMPEG_PLUGINS)
+  if(_lmflow_build_cli_ffmpeg_plugins)
     file(GLOB _lmflow_audio_plugin_sources CONFIGURE_DEPENDS
          "${LMFLOW_SRC}/cpp/kernels/audio/*.cc")
     file(GLOB _lmflow_video_plugin_sources CONFIGURE_DEPENDS

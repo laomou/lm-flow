@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# Build the FFmpeg runtime used by Linux and macOS Python wheels.
+# Build FFmpeg 7.x headers/libraries used to compile optional Python media plugins.
 #
-# The resulting libraries are installed below $LMFLOW_FFMPEG_PREFIX
-# (Linux: /opt/lmflow-ffmpeg, macOS: $HOME/.lmflow-ffmpeg). They are linked
-# into _lmflow by scikit-build-core and auditwheel/delocate repair the wheel
-# so end users do not need a system FFmpeg installation.
+# The plugins load compatible shared libraries from the host at import time;
+# auditwheel/delocate never see an FFmpeg dependency and no FFmpeg binaries are
+# redistributed in the wheel. This prefix is only for building and wheel tests.
 set -euo pipefail
 trap 'echo "FFmpeg dependency build failed at: $BASH_COMMAND" >&2' ERR
 
@@ -15,49 +14,34 @@ else
 fi
 PREFIX="${LMFLOW_FFMPEG_PREFIX:-$DEFAULT_PREFIX}"
 WORK_DIR="${LMFLOW_FFMPEG_BUILD_DIR:-/tmp/lmflow-ffmpeg-build}"
-SOURCE_ARCHIVE="${LMFLOW_FFMPEG_SOURCE_ARCHIVE:-$WORK_DIR/lmflow-ffmpeg-sources.tar.gz}"
-SOURCE_ONLY=false
-if [[ "${1:-}" == "--source-only" ]]; then
-  SOURCE_ONLY=true
-fi
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 X264_REV=b35605ace3ddf7c1a5d67a2eb553f034aef41d55
 X265_REV=aa7f602f7592eddb9d87749be7466da005b556ee
 LAME_VERSION=3.100
 FFMPEG_VERSION=7.1.1
-ALSA_VERSION=1.2.10
 X264_SHA256=cd71a7515b0e9a012e1ac9b1f8415bebcaf6fc97d4db32286642ac4c0fbe24f9
 X265_SHA256=b20dba5fd0d5ac24618f71d2b698a6ac5d28895bcaaa84e3ad8ced4652368b57
 LAME_SHA256=ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e
 FFMPEG_SHA256=733984395e0dbbe5c046abda2dc49a5544e7e0e1e2366bba849222ae9e3a03b1
-ALSA_SHA256=c86a45a846331b1b0aa6e6be100be2a7aef92efd405cf6bac7eef8174baa920e
 
 OS="$(uname -s)"
 # manylinux may leave these unset; keep an empty baseline for -fPIC below.
 export CFLAGS="${CFLAGS:-}"
 export CXXFLAGS="${CXXFLAGS:-}"
 export LDFLAGS="${LDFLAGS:-}"
-if [[ "$SOURCE_ONLY" == false ]]; then
 case "$OS" in
   Linux)
     JOBS="${LMFLOW_FFMPEG_JOBS:-$(nproc)}"
-    if ! command -v dnf >/dev/null 2>&1; then
-      echo "Linux wheel dependencies must be built in a manylinux/AlmaLinux container." >&2
-      exit 1
+    if command -v dnf >/dev/null 2>&1; then
+      dnf install -y --setopt=install_weak_deps=False \
+        alsa-lib-devel gcc gcc-c++ make nasm patch perl pkgconf-pkg-config tar xz
+    else
+      SUDO=""
+      if [[ "$EUID" -ne 0 ]]; then SUDO="sudo"; fi
+      $SUDO apt-get update
+      $SUDO apt-get install -y \
+        libasound2-dev build-essential make nasm patch perl pkg-config tar xz-utils curl
     fi
-    dnf install -y --setopt=install_weak_deps=False \
-      alsa-lib-devel \
-      gcc \
-      gcc-c++ \
-      make \
-      nasm \
-      patch \
-      perl \
-      pkgconf-pkg-config \
-      tar \
-      xz
     ;;
   Darwin)
     JOBS="${LMFLOW_FFMPEG_JOBS:-$(sysctl -n hw.ncpu)}"
@@ -74,12 +58,8 @@ case "$OS" in
     exit 1
     ;;
 esac
-fi
 
-mkdir -p "$WORK_DIR"
-if [[ "$SOURCE_ONLY" == false ]]; then
-  mkdir -p "$PREFIX"
-fi
+mkdir -p "$WORK_DIR" "$PREFIX"
 cd "$WORK_DIR"
 
 fetch() {
@@ -96,48 +76,14 @@ fetch() {
   fi
 }
 
-fetch_sources() {
-  fetch \
-    "https://code.videolan.org/videolan/x264/-/archive/${X264_REV}/x264-${X264_REV}.tar.gz" \
-    "x264-${X264_REV}.tar.gz" \
-    "$X264_SHA256"
-  fetch \
-    "https://github.com/videolan/x265/archive/${X265_REV}.tar.gz" \
-    "x265-3.6.tar.gz" \
-    "$X265_SHA256"
-  fetch \
-    "https://downloads.sourceforge.net/project/lame/lame/${LAME_VERSION}/lame-${LAME_VERSION}.tar.gz" \
-    "lame-${LAME_VERSION}.tar.gz" \
-    "$LAME_SHA256"
-  fetch \
-    "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
-    "ffmpeg-${FFMPEG_VERSION}.tar.xz" \
-    "$FFMPEG_SHA256"
-}
-
-fetch_sources
-
-if [[ "$SOURCE_ONLY" == true ]]; then
-  # auditwheel bundles the manylinux ALSA runtime used by Linux audio capture.
-  fetch \
-    "https://www.alsa-project.org/files/pub/lib/alsa-lib-${ALSA_VERSION}.tar.bz2" \
-    "alsa-lib-${ALSA_VERSION}.tar.bz2" \
-    "$ALSA_SHA256"
-  mkdir -p "$(dirname "$SOURCE_ARCHIVE")"
-  cp "$SCRIPT_DIR/build_ffmpeg_for_wheels.sh" "$WORK_DIR/"
-  rm -rf "$WORK_DIR/ffmpeg-wheel"
-  cp -R "$REPO_ROOT/third_party/ffmpeg-wheel" "$WORK_DIR/"
-  tar -C "$WORK_DIR" -czf "$SOURCE_ARCHIVE" \
-    "x264-${X264_REV}.tar.gz" \
-    "x265-3.6.tar.gz" \
-    "lame-${LAME_VERSION}.tar.gz" \
-    "ffmpeg-${FFMPEG_VERSION}.tar.xz" \
-    "alsa-lib-${ALSA_VERSION}.tar.bz2" \
-    build_ffmpeg_for_wheels.sh \
-    ffmpeg-wheel
-  echo "FFmpeg corresponding source archive: $SOURCE_ARCHIVE"
-  exit 0
-fi
+fetch "https://code.videolan.org/videolan/x264/-/archive/${X264_REV}/x264-${X264_REV}.tar.gz" \
+  "x264-${X264_REV}.tar.gz" "$X264_SHA256"
+fetch "https://github.com/videolan/x265/archive/${X265_REV}.tar.gz" \
+  "x265-3.6.tar.gz" "$X265_SHA256"
+fetch "https://downloads.sourceforge.net/project/lame/lame/${LAME_VERSION}/lame-${LAME_VERSION}.tar.gz" \
+  "lame-${LAME_VERSION}.tar.gz" "$LAME_SHA256"
+fetch "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
+  "ffmpeg-${FFMPEG_VERSION}.tar.xz" "$FFMPEG_SHA256"
 
 rm -rf "x264-${X264_REV}"
 tar -xzf "x264-${X264_REV}.tar.gz"
@@ -253,4 +199,4 @@ fi
 "$PREFIX/bin/ffmpeg" -hide_banner -decoders 2>/dev/null | grep ' mp3float ' >/dev/null
 "$PREFIX/bin/ffmpeg" -hide_banner -demuxers 2>/dev/null | grep ' s16le ' >/dev/null
 
-echo "FFmpeg wheel dependencies installed in $PREFIX"
+echo "FFmpeg wheel build dependencies installed in $PREFIX"

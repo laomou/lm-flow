@@ -161,7 +161,7 @@ jobs:
       - name: configure + build + ctest
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release \
-            -DLMFLOW_BUILD_SHARED_LIBS=OFF -DLMFLOW_BUILD_KERNELS=ON \
+            -DLMFLOW_BUILD_SHARED_LIBS=OFF \
             -DLMFLOW_BUILD_CLI=ON -DLMFLOW_BUILD_BENCHMARKS=ON
           cmake --build build -j
           ctest --test-dir build --output-on-failure
@@ -191,19 +191,16 @@ jobs:
             -Dlmflow_DIR=/tmp/sdk/lib/cmake/lmflow
           cmake --build /tmp/ex
           /tmp/ex/sdk_raii_smoke
-      - name: 动态完整库 + 纯 core + kernels 关闭
+      - name: 动态完整库(core-only)
         run: |
           cmake -B build-shared -DCMAKE_BUILD_TYPE=Release \
-            -DLMFLOW_BUILD_SHARED_LIBS=ON -DLMFLOW_BUILD_KERNELS=ON
+            -DLMFLOW_BUILD_SHARED_LIBS=ON
           cmake --build build-shared -j
           test -f build-shared/liblmflow.so
           test -f build-shared/liblmflow_core.so
           g++ -std=c++17 -Ilmflow/include lmflow/cpp/tests/shared_c_abi_smoke.cc \
             -Lbuild-shared -Wl,-rpath,"$PWD/build-shared" -llmflow -o /tmp/shared_host
           /tmp/shared_host
-          cmake -B build-core-only -DCMAKE_BUILD_TYPE=Release \
-            -DLMFLOW_BUILD_SHARED_LIBS=ON -DLMFLOW_BUILD_KERNELS=OFF
-          cmake --build build-core-only -j
       - uses: ./.github/actions/cache-apt-pkgs
         with: { packages: ninja-build, key: ninja }
       - name: 多配置生成器下 cargo profile 必须跟随 --config
@@ -287,14 +284,27 @@ jobs:
           python-version: '${{ matrix.python-version }}'
           cache: pip
           cache-dependency-path: pyproject.toml
-      # Linux wheels/pip builds enable the FFmpeg kernels through the scikit-build override.
+      # Linux wheels/pip builds enable optional FFmpeg plugins through the
+      # scikit-build override. Build the supported FFmpeg 7.x runtime once.
       - name: Install FFmpeg development libraries
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libavformat-dev libavcodec-dev \
             libavutil-dev libavdevice-dev libswresample-dev libswscale-dev
+      - name: Build FFmpeg 7.x for runtime plugin tests
+        run: |
+          bash .github/scripts/build_ffmpeg_for_wheels.sh
+          echo "PKG_CONFIG_PATH=/opt/lmflow-ffmpeg/lib/pkgconfig" >> "$GITHUB_ENV"
+          echo "LMFLOW_FFMPEG_LIBRARY_DIR=/opt/lmflow-ffmpeg/lib" >> "$GITHUB_ENV"
       - name: pip install(scikit-build-core → CMake → 引擎 + pybind11 扩展)
         run: python -m pip install -v .
+      - name: Verify optional FFmpeg plugin loading
+        run: |
+          python - <<'PY'
+          import lmflow
+          assert lmflow.has_ffmpeg_kernels(), lmflow.ffmpeg_kernel_load_error()
+          assert not lmflow.ffmpeg_kernel_load_error()
+          PY
       - name: Python 测试套件
         timeout-minutes: 5
         run: python -m unittest discover -s lmflow/python/tests -v
@@ -361,7 +371,7 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           cmake -S . -B build-windows -A x64 `
-            -DLMFLOW_BUILD_SHARED_LIBS=OFF -DLMFLOW_BUILD_KERNELS=ON -DLMFLOW_BUILD_CLI=ON
+            -DLMFLOW_BUILD_SHARED_LIBS=OFF -DLMFLOW_BUILD_CLI=ON
           cmake --build build-windows --config Debug --parallel
           ctest --test-dir build-windows -C Debug --output-on-failure
           cmake --build build-windows --config Release --parallel
@@ -386,7 +396,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $prefix = "$env:RUNNER_TEMP\lmflow-shared-sdk"
           cmake -S . -B build-windows-shared -A x64 `
-            -DLMFLOW_BUILD_SHARED_LIBS=ON -DLMFLOW_BUILD_KERNELS=ON -DLMFLOW_BUILD_TESTS=OFF
+            -DLMFLOW_BUILD_SHARED_LIBS=ON -DLMFLOW_BUILD_TESTS=OFF
           cmake --build build-windows-shared --config Release --parallel
           cmake --install build-windows-shared --config Release --prefix $prefix
           cmake -S lmflow/cpp/tests/sdk_consumer `
@@ -441,7 +451,7 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-21 \
             -DCMAKE_BUILD_TYPE=Release -DLMFLOW_BUILD_SHARED_LIBS=OFF \
-            -DLMFLOW_BUILD_KERNELS=ON -DLMFLOW_BUILD_TESTS=OFF \
+            -DLMFLOW_BUILD_TESTS=OFF \
             -DLMFLOW_RUST_TARGET=aarch64-linux-android
           cmake --build /tmp/lmflow-android --parallel
       # Vulkan adapter 在 Android 上单独编一遍。两点与上面不同,都是必需的:
@@ -465,7 +475,7 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-31 \
             -DCMAKE_BUILD_TYPE=Release -DLMFLOW_BUILD_SHARED_LIBS=OFF \
-            -DLMFLOW_BUILD_KERNELS=ON -DLMFLOW_BUILD_TESTS=ON \
+            -DLMFLOW_BUILD_TESTS=ON \
             -DLMFLOW_BUILD_VULKAN_ADAPTER=ON \
             -DLMFLOW_RUST_TARGET=aarch64-linux-android
           cmake --build /tmp/lmflow-android-vk --parallel
@@ -489,7 +499,7 @@ jobs:
       - name: macOS CLI + kernel plugin integration
         run: |
           cmake -S .. -B /tmp/lmflow-macos -DCMAKE_BUILD_TYPE=Release \
-            -DLMFLOW_BUILD_SHARED_LIBS=OFF -DLMFLOW_BUILD_KERNELS=ON \
+            -DLMFLOW_BUILD_SHARED_LIBS=OFF \
             -DLMFLOW_BUILD_TESTS=ON -DLMFLOW_BUILD_CLI=ON
           cmake --build /tmp/lmflow-macos --parallel
           ctest --test-dir /tmp/lmflow-macos -R 'kernel_plugin_cli|lmflow_cli_smoke' --output-on-failure
@@ -502,7 +512,7 @@ jobs:
           cmake -S .. -B /tmp/lmflow-ios \
             -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos \
             -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release \
-            -DLMFLOW_BUILD_SHARED_LIBS=OFF -DLMFLOW_BUILD_KERNELS=ON \
+            -DLMFLOW_BUILD_SHARED_LIBS=OFF \
             -DLMFLOW_BUILD_TESTS=OFF -DLMFLOW_RUST_TARGET=aarch64-apple-ios
           cmake --build /tmp/lmflow-ios --parallel
 
@@ -525,7 +535,7 @@ jobs:
       - name: 构建并测试 OpenCV adapter
         run: |
           cmake -S . -B build-opencv -DCMAKE_BUILD_TYPE=Release \
-            -DLMFLOW_BUILD_SHARED_LIBS=OFF -DLMFLOW_BUILD_KERNELS=ON \
+            -DLMFLOW_BUILD_SHARED_LIBS=OFF \
             -DLMFLOW_BUILD_TESTS=ON -DLMFLOW_BUILD_OPENCV_ADAPTER=ON
           cmake --build build-opencv --parallel
           ctest --test-dir build-opencv -R lmflow_opencv_test --output-on-failure
@@ -564,29 +574,11 @@ jobs:
         with:
           packages: pkg-config libavformat-dev libavcodec-dev libavutil-dev libavdevice-dev libswresample-dev libswscale-dev
           key: ffmpeg
-      - name: 构建并测试 FFmpeg 算子
-        run: |
-          cmake -S . -B build-ffmpeg -DCMAKE_BUILD_TYPE=Release \
-            -DLMFLOW_BUILD_SHARED_LIBS=OFF -DLMFLOW_BUILD_KERNELS=ON \
-            -DLMFLOW_BUILD_FFMPEG_KERNELS=ON -DLMFLOW_BUILD_TESTS=ON \
-            -DLMFLOW_BUILD_CLI=ON -DLMFLOW_BUILD_KERNEL_PLUGINS=OFF
-          cmake --build build-ffmpeg --parallel
-          ctest --test-dir build-ffmpeg --output-on-failure
-      - name: 安装后的 CLI 暴露全部 FFmpeg 算子
-        run: |
-          cmake --install build-ffmpeg --prefix /tmp/lmflow-ffmpeg-sdk
-          /tmp/lmflow-ffmpeg-sdk/bin/lmflow kernels --json > /tmp/lmflow-ffmpeg-kernels.json
-          for kernel in AudioCapture AudioFileRead AudioFileWrite AudioDecode AudioEncode \
-            VideoCapture VideoFileRead VideoFileWrite VideoDecode VideoEncode; do
-            jq -e --arg kernel "$kernel" 'any(.kernels[]; .name == $kernel)' \
-              /tmp/lmflow-ffmpeg-kernels.json > /dev/null
-          done
       - name: 构建并测试 FFmpeg 插件包
         run: |
           cmake -S . -B build-ffmpeg-plugins -DCMAKE_BUILD_TYPE=Release \
-            -DLMFLOW_BUILD_SHARED_LIBS=OFF -DLMFLOW_BUILD_KERNELS=ON \
-            -DLMFLOW_BUILD_FFMPEG_PLUGINS=ON -DLMFLOW_BUILD_TESTS=ON \
-            -DLMFLOW_BUILD_CLI=ON
+            -DLMFLOW_BUILD_SHARED_LIBS=OFF -DLMFLOW_BUILD_TESTS=ON \
+            -DLMFLOW_BUILD_FFMPEG_PLUGINS=ON -DLMFLOW_BUILD_CLI=ON
           cmake --build build-ffmpeg-plugins --parallel
           ctest --test-dir build-ffmpeg-plugins --output-on-failure
       - name: 插件包安装后可发现全部 FFmpeg 算子
@@ -618,7 +610,7 @@ jobs:
       - name: 构建并测试 OpenCL adapter
         run: |
           cmake -S . -B build-opencl -DCMAKE_BUILD_TYPE=Release \
-            -DLMFLOW_BUILD_SHARED_LIBS=OFF -DLMFLOW_BUILD_KERNELS=ON \
+            -DLMFLOW_BUILD_SHARED_LIBS=OFF \
             -DLMFLOW_BUILD_TESTS=ON -DLMFLOW_BUILD_BENCHMARKS=ON \
             -DLMFLOW_BUILD_OPENCL_ADAPTER=ON
           cmake --build build-opencl --parallel
@@ -652,7 +644,7 @@ jobs:
       - name: 构建并测试 Vulkan adapter
         run: |
           cmake -S . -B build-vulkan -DCMAKE_BUILD_TYPE=Release \
-            -DLMFLOW_BUILD_SHARED_LIBS=OFF -DLMFLOW_BUILD_KERNELS=ON \
+            -DLMFLOW_BUILD_SHARED_LIBS=OFF \
             -DLMFLOW_BUILD_TESTS=ON -DLMFLOW_BUILD_BENCHMARKS=ON \
             -DLMFLOW_BUILD_VULKAN_ADAPTER=ON
           cmake --build build-vulkan --parallel
