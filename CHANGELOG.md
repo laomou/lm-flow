@@ -53,6 +53,12 @@ development libraries; the native CMake build does not vendor or download FFmpeg
   `ImencodeKernel`, and `ImdecodeKernel` are now `ImageRead`, `ImageWrite`, `ImageEncode`, and
   `ImageDecode`; update graph YAML and references accordingly.
 
+### Fixed
+
+- **FFmpeg 9 compatibility for audio encoding.** Query supported encoder sample formats
+  through `avcodec_get_supported_config()` on FFmpeg 7.1+, avoiding the removed
+  `AVCodec::sample_fmts` field while retaining compatibility with FFmpeg 5.1–7.0.
+
 ## [0.4.0] — 2026-12-10
 
 ### Changed

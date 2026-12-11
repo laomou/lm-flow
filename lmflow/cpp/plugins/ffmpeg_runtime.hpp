@@ -56,6 +56,7 @@ LMFLOW_FFMPEG_RUNTIME_DECLARE(avcodec_find_encoder)
 LMFLOW_FFMPEG_RUNTIME_DECLARE(avcodec_find_encoder_by_name)
 LMFLOW_FFMPEG_RUNTIME_DECLARE(avcodec_free_context)
 LMFLOW_FFMPEG_RUNTIME_DECLARE(avcodec_open2)
+LMFLOW_FFMPEG_RUNTIME_DECLARE(avcodec_parameters_copy)
 LMFLOW_FFMPEG_RUNTIME_DECLARE(avcodec_parameters_from_context)
 LMFLOW_FFMPEG_RUNTIME_DECLARE(avcodec_parameters_to_context)
 LMFLOW_FFMPEG_RUNTIME_DECLARE(avcodec_receive_frame)
@@ -63,6 +64,9 @@ LMFLOW_FFMPEG_RUNTIME_DECLARE(avcodec_receive_packet)
 LMFLOW_FFMPEG_RUNTIME_DECLARE(avcodec_send_frame)
 LMFLOW_FFMPEG_RUNTIME_DECLARE(avcodec_send_packet)
 LMFLOW_FFMPEG_RUNTIME_DECLARE(avcodec_version)
+#if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(61, 13, 100)
+LMFLOW_FFMPEG_RUNTIME_DECLARE(avcodec_get_supported_config)
+#endif
 
 LMFLOW_FFMPEG_RUNTIME_DECLARE(av_find_best_stream)
 LMFLOW_FFMPEG_RUNTIME_DECLARE(av_find_input_format)
@@ -135,6 +139,7 @@ const char* LastError();
 #define avcodec_find_encoder_by_name lmflow::ffmpeg_runtime::avcodec_find_encoder_by_name
 #define avcodec_free_context lmflow::ffmpeg_runtime::avcodec_free_context
 #define avcodec_open2 lmflow::ffmpeg_runtime::avcodec_open2
+#define avcodec_parameters_copy lmflow::ffmpeg_runtime::avcodec_parameters_copy
 #define avcodec_parameters_from_context lmflow::ffmpeg_runtime::avcodec_parameters_from_context
 #define avcodec_parameters_to_context lmflow::ffmpeg_runtime::avcodec_parameters_to_context
 #define avcodec_receive_frame lmflow::ffmpeg_runtime::avcodec_receive_frame
@@ -142,6 +147,9 @@ const char* LastError();
 #define avcodec_send_frame lmflow::ffmpeg_runtime::avcodec_send_frame
 #define avcodec_send_packet lmflow::ffmpeg_runtime::avcodec_send_packet
 #define avcodec_version lmflow::ffmpeg_runtime::avcodec_version
+#if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(61, 13, 100)
+#define avcodec_get_supported_config lmflow::ffmpeg_runtime::avcodec_get_supported_config
+#endif
 
 #define av_find_best_stream lmflow::ffmpeg_runtime::av_find_best_stream
 #define av_find_input_format lmflow::ffmpeg_runtime::av_find_input_format
