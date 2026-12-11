@@ -15,10 +15,8 @@ install(FILES "${LMFLOW_CORE_LIB}"
     DESTINATION lib
     RENAME "${LMFLOW_CORE_INSTALL_FILENAME}")
 
-if(LMFLOW_BUILD_KERNELS)
-  install(TARGETS lmflow_kernels_archive
-      ARCHIVE DESTINATION lib)
-endif()
+install(TARGETS lmflow_kernels_archive
+    ARCHIVE DESTINATION lib)
 
 if(LMFLOW_BUILD_SHARED_LIBS)
   install(TARGETS lmflow_core_shared lmflow_complete
@@ -33,13 +31,13 @@ if(LMFLOW_BUILD_CLI)
       RENAME "lmflow${CMAKE_EXECUTABLE_SUFFIX}")
 endif()
 
-if(LMFLOW_BUILD_KERNEL_PLUGINS)
+if(LMFLOW_BUILD_CLI)
   install(TARGETS lmflow_cpp_plugin
       RUNTIME DESTINATION bin/kernels
       LIBRARY DESTINATION bin/kernels)
 endif()
 
-if(LMFLOW_BUILD_FFMPEG_PLUGINS)
+if(_lmflow_build_cli_ffmpeg_plugins)
   install(TARGETS lmflow_audio_plugin lmflow_video_plugin
       RUNTIME DESTINATION bin/kernels
       LIBRARY DESTINATION bin/kernels)

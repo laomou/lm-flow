@@ -20,21 +20,12 @@ if(NOT TARGET lmflow::core_static)
   endif()
 endif()
 
-if(@LMFLOW_BUILD_KERNELS@ AND NOT TARGET lmflow::kernels)
+if(NOT TARGET lmflow::kernels)
   add_library(lmflow::kernels_archive STATIC IMPORTED)
   set_target_properties(lmflow::kernels_archive PROPERTIES
     IMPORTED_LOCATION "${PACKAGE_PREFIX_DIR}/lib/@CMAKE_STATIC_LIBRARY_PREFIX@lmflow_kernels@CMAKE_STATIC_LIBRARY_SUFFIX@"
     INTERFACE_INCLUDE_DIRECTORIES "${PACKAGE_PREFIX_DIR}/include")
   target_link_libraries(lmflow::kernels_archive INTERFACE lmflow::core_static)
-  if(@LMFLOW_BUILD_FFMPEG_KERNELS@)
-    find_dependency(PkgConfig REQUIRED)
-    pkg_check_modules(LMFLOW_FFMPEG REQUIRED IMPORTED_TARGET
-      libavformat>=59 libavcodec>=59 libavutil>=57 libavdevice>=59
-      libswresample>=4 libswscale>=5)
-    target_link_libraries(lmflow::kernels_archive INTERFACE
-      PkgConfig::LMFLOW_FFMPEG)
-  endif()
-
   add_library(lmflow::kernels INTERFACE IMPORTED)
   if(MSVC)
     target_link_libraries(lmflow::kernels INTERFACE lmflow::kernels_archive)
@@ -45,8 +36,9 @@ if(@LMFLOW_BUILD_KERNELS@ AND NOT TARGET lmflow::kernels)
     target_link_options(lmflow::kernels INTERFACE
       "SHELL:-Wl,-force_load,$<TARGET_FILE:lmflow::kernels_archive>")
   else()
-    target_link_libraries(lmflow::kernels INTERFACE
-      "-Wl,--whole-archive" lmflow::kernels_archive "-Wl,--no-whole-archive")
+    target_link_libraries(lmflow::kernels INTERFACE lmflow::core_static)
+    target_link_options(lmflow::kernels INTERFACE
+      "SHELL:-Wl,--whole-archive $<TARGET_FILE:lmflow::kernels_archive> -Wl,--no-whole-archive")
   endif()
 endif()
 
@@ -86,9 +78,6 @@ else()
 
   if(NOT TARGET lmflow::lmflow)
     add_library(lmflow::lmflow INTERFACE IMPORTED)
-    if(@LMFLOW_BUILD_KERNELS@)
-      target_link_libraries(lmflow::lmflow INTERFACE lmflow::kernels)
-    endif()
     target_link_libraries(lmflow::lmflow INTERFACE lmflow::core_static)
   endif()
 endif()

@@ -101,6 +101,16 @@ except ImportError as exc:  # pragma: no cover
         "lmflow native extension is not built. Run `python python/build.py` (or pip install -e .)."
     ) from exc
 
+_disable_ffmpeg = os.environ.get("LMFLOW_DISABLE_FFMPEG_KERNELS", "").lower() in {
+    "1", "true", "yes", "on",
+}
+_native.load_kernels(os.path.dirname(__file__), not _disable_ffmpeg)
+_ffmpeg_kernel_error = (
+    "FFmpeg kernels disabled by LMFLOW_DISABLE_FFMPEG_KERNELS"
+    if _disable_ffmpeg
+    else _native.ffmpeg_kernel_load_error()
+)
+
 __all__ = [
     "Kernel",
     "kernel",
@@ -123,6 +133,7 @@ __all__ = [
     "Timeout",
     "KernelError",
     "has_ffmpeg_kernels",
+    "ffmpeg_kernel_load_error",
     "has_cv_test_kernels",
     "register_cv_test_kernels",
     "type_id",
@@ -492,13 +503,25 @@ def kernel(name: str) -> Callable[[type], type]:
 
 
 def has_ffmpeg_kernels() -> bool:
-    """Whether this extension bundles the optional audio/video kernels.
+    """Whether the optional FFmpeg audio/video kernels were loaded.
 
-    Linux and macOS wheels include them and bundle the required FFmpeg shared
-    libraries. Other builds may omit them to avoid an external FFmpeg dependency.
+    Linux and macOS wheels include plugins that load a compatible FFmpeg 7.x
+    runtime from the host system. If it is missing or incompatible, import still
+    succeeds and only the media kernels are unavailable.
     """
 
     return bool(_native.has_ffmpeg_kernels())
+
+
+def ffmpeg_kernel_load_error() -> str:
+    """Diagnostic for why the optional FFmpeg kernels were not loaded.
+
+    Returns an empty string when all attempted plugins loaded or no plugin was
+    attempted. A non-empty result can also describe a partial load when only one
+    of the audio/video plugins was registered.
+    """
+
+    return _ffmpeg_kernel_error
 
 
 def has_cv_test_kernels() -> bool:

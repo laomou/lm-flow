@@ -119,7 +119,7 @@ cargo test      # unit tests + ABI layout + Rust-kernel tests
 
 # C++ kernels are built and tested through the root CMake project:
 cd ../..
-cmake -B build -DLMFLOW_BUILD_KERNELS=ON
+cmake -B build
 cmake --build build
 ctest --test-dir build
 ```
@@ -153,14 +153,16 @@ g.close_all_inputs(); g.wait_done(timeout=5.0)
 
 Linux/macOS wheels also include all ten FFmpeg audio/video C++ kernels (`AudioCapture`,
 `AudioFileRead`, `AudioFileWrite`, `AudioDecode`, `AudioEncode`, `VideoCapture`,
-`VideoFileRead`, `VideoFileWrite`, `VideoDecode`, and `VideoEncode`). Their shared FFmpeg
-runtime is bundled into the wheel, so **no system FFmpeg installation is required**.
-Use `lmflow.has_ffmpeg_kernels()` to check availability; Windows wheels currently ship
+`VideoFileRead`, `VideoFileWrite`, `VideoDecode`, and `VideoEncode`) as optional plugins.
+The plugins load compatible **FFmpeg 7.x** shared libraries from the host at import time;
+the wheel itself contains no FFmpeg binaries. If FFmpeg is missing or incompatible, import
+still succeeds and only the media kernels are unavailable. Use
+`lmflow.has_ffmpeg_kernels()` to check availability and
+`lmflow.ffmpeg_kernel_load_error()` for diagnostics. Set
+`LMFLOW_FFMPEG_LIBRARY_DIR` for a nonstandard library directory, or
+`LMFLOW_DISABLE_FFMPEG_KERNELS=1` to skip plugin loading. Windows wheels currently ship
 only the base/image kernels. Capture inputs depend on OS devices/drivers (ALSA/V4L2 on
-Linux, AVFoundation on macOS). The bundled FFmpeg build includes GPL components
-(x264/x265), so the combined runtime is GPL-3.0-or-later; see
-`third_party/ffmpeg-wheel/README.md` for license and source information.
-See `lmflow/examples/ffmpeg/` for graph examples.
+Linux, AVFoundation on macOS). See `lmflow/examples/ffmpeg/` for graph examples.
 
 Python kernel-side APIs are declared in `lmflow/python/lmflow/__init__.pyi`,
 so IDEs and type checkers can discover `Context.side_packet`,
@@ -256,9 +258,8 @@ unknown kernels, invalid graphs, and runtime errors produce clear diagnostics an
 a nonzero exit status.
 
 To include the bundled C++ kernels in the CLI, enable `LMFLOW_BUILD_CLI` in the
-root CMake build. This defaults `LMFLOW_BUILD_KERNEL_PLUGINS` to `ON`: the CLI keeps
-only `FileSource`/`FileSink` built in and loads all 23 base/image C++ kernels from
-`kernels/` beside the executable. A complete Source → transform → Sink example is
+root CMake build. The CLI keeps only `FileSource`/`FileSink` built in and always
+loads all 23 base/image C++ kernels from `kernels/` beside the executable. A complete Source → transform → Sink example is
 available at [`lmflow/examples/cli`](lmflow/examples/cli):
 
 ```bash
@@ -291,7 +292,7 @@ iOS and Android archives contain the SDK libraries but do not ship the desktop C
 ```cmake
 # Recommended: the target preserves all static kernel registrars cross-platform.
 find_package(lmflow REQUIRED)
-target_link_libraries(my_host PRIVATE lmflow::lmflow)
+target_link_libraries(my_host PRIVATE lmflow::kernels)
 ```
 
 Without CMake, retain the complete kernels archive explicitly:
@@ -306,20 +307,19 @@ Or build the native SDK locally:
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release \
-  -DLMFLOW_BUILD_SHARED_LIBS=ON -DLMFLOW_BUILD_KERNELS=ON \
-  -DLMFLOW_BUILD_CLI=ON
+  -DLMFLOW_BUILD_SHARED_LIBS=ON -DLMFLOW_BUILD_CLI=ON
 cmake --build build
 ```
 
 ### Build & consume with CMake
 
 CMake is the top-level build for the C++/native side. Cargo builds the pure Rust core, while
-CMake builds the optional bundled C++ kernels and combines them for native consumers:
+CMake always builds the bundled base/image kernels as plugins for enabled hosts. A static
+`liblmflow_kernels.a` is also available as an explicit native-SDK integration target:
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release \
   -DLMFLOW_BUILD_SHARED_LIBS=ON \
-  -DLMFLOW_BUILD_KERNELS=ON \
   -DLMFLOW_BUILD_CLI=ON
 cmake --build build
 ctest --test-dir build                       # native tests + CLI smoke test
@@ -328,23 +328,21 @@ cmake --install build --prefix /opt/lmflow   # → headers + lib + bin/lmflow + 
 
 The main build switches are:
 
-- `LMFLOW_BUILD_SHARED_LIBS=ON` (default): install `liblmflow_core.so` and the complete `liblmflow.so`.
-- `LMFLOW_BUILD_SHARED_LIBS=OFF`: expose static CMake targets backed by `liblmflow_core.a` and, when enabled, `liblmflow_kernels.a`.
-- `LMFLOW_BUILD_KERNELS=ON` (default): include the 23 bundled C++ kernels in `lmflow::lmflow`.
-- `LMFLOW_BUILD_KERNELS=OFF`: build a pure Rust engine only, without bundled C++ kernels.
-- `LMFLOW_BUILD_CLI=ON`: build and install `bin/lmflow` with Rust `FileSource`/`FileSink` built in.
-- `LMFLOW_BUILD_KERNEL_PLUGINS=ON` (default: `ON` when both `LMFLOW_BUILD_CLI` and `LMFLOW_BUILD_KERNELS` are enabled): build all 23 base/image C++ kernels as `bin/kernels/liblmflow_cpp_plugin`; the CLI no longer links the static kernel archive. Set `OFF` for the legacy statically linked CLI. The static archive remains available for SDK and Python consumers.
-- `LMFLOW_BUILD_FFMPEG_KERNELS=ON` (default: `OFF`): statically build the optional `audio/` and `video/` C++ kernels into the SDK kernel archive. Requires `LMFLOW_BUILD_KERNEL_PLUGINS=OFF`.
-- `LMFLOW_BUILD_FFMPEG_PLUGINS=ON` (default: `OFF`): build those kernels as audio/video plugins under `bin/kernels/`, keeping the CLI FFmpeg-free. Requires `LMFLOW_BUILD_KERNEL_PLUGINS=ON`; mutually exclusive with `LMFLOW_BUILD_FFMPEG_KERNELS`.
+- `LMFLOW_BUILD_SHARED_LIBS=ON` (default): install `liblmflow_core.so` and the core-only `liblmflow.so`.
+- `LMFLOW_BUILD_SHARED_LIBS=OFF`: expose static CMake targets backed by `liblmflow_core.a` and `liblmflow_kernels.a`.
+- `LMFLOW_BUILD_CLI=ON`: build and install `bin/lmflow` with Rust `FileSource`/`FileSink` built in. All 23 base/image C++ kernels are always built as `bin/kernels/liblmflow_cpp_plugin`; there is no static-kernel CLI mode.
+- `LMFLOW_BUILD_PYTHON=ON`: build the Python extension, which always loads the bundled base/image kernels from `liblmflow_cpp_plugin`. Python requires `LMFLOW_BUILD_SHARED_LIBS=ON`.
+- `LMFLOW_BUILD_FFMPEG_PLUGINS=ON` (default: `OFF`): build the optional media kernels as plugins for enabled hosts. CLI plugins are installed under `bin/kernels/`. Python plugins are installed under `lmflow/kernels/` and load FFmpeg 7.x at runtime; CMake warns and skips only those Python plugins if FFmpeg 7.x development files are unavailable. At least one plugin host must be enabled.
 
-FFmpeg 5.1+ is an external target-platform dependency discovered with `pkg-config`; install the FFmpeg development packages (including `libavdevice`) before enabling either option. See [the FFmpeg examples](lmflow/examples/ffmpeg/README.md) for plugin packaging, audio/video graphs, and platform notes.
+The CLI FFmpeg plugins require FFmpeg 5.1+ as an external target-platform dependency discovered with `pkg-config`; install the development packages (including `libavdevice`) before enabling them. Python plugin mode compiles against FFmpeg 7.x headers but does not link FFmpeg into the extension or plugins. `lmflow::kernels` remains available for native consumers that explicitly want static bundled-kernel registration; `lmflow::lmflow` is core-only. See [the FFmpeg examples](lmflow/examples/ffmpeg/README.md) for plugin packaging, audio/video graphs, and platform notes.
 
 Consumers choose the desired boundary:
 
 ```cmake
 find_package(lmflow REQUIRED)
-target_link_libraries(my_app PRIVATE lmflow::lmflow)     # core + optional bundled kernels
-# target_link_libraries(my_app PRIVATE lmflow::core)     # selected pure-core variant
+target_link_libraries(my_app PRIVATE lmflow::kernels)    # core + static bundled base/image kernels
+# target_link_libraries(my_app PRIVATE lmflow::lmflow)     # core only
+# target_link_libraries(my_app PRIVATE lmflow::core)       # selected pure-core variant
 # target_link_libraries(my_app PRIVATE lmflow::core_static)
 ```
 

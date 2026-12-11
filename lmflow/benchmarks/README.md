@@ -22,15 +22,14 @@ Criterion reports are written to `lmflow/core/target/criterion/`.
 
 ## Complete native SDK
 
-The native benchmark links the same `lmflow::lmflow` target used by C++ consumers.
-It is disabled by default and requires the bundled kernels:
+The native benchmark explicitly links `lmflow::kernels` because `lmflow::lmflow` is
+core-only. It is disabled by default:
 
 ```sh
 cmake -S . -B build-bench \
   -DCMAKE_BUILD_TYPE=Release \
   -DLMFLOW_BUILD_TESTS=OFF \
-  -DLMFLOW_BUILD_BENCHMARKS=ON \
-  -DLMFLOW_BUILD_KERNELS=ON
+  -DLMFLOW_BUILD_BENCHMARKS=ON
 cmake --build build-bench --target lmflow_native_throughput --parallel
 ./build-bench/lmflow/benchmarks/lmflow_native_throughput 10000
 ```

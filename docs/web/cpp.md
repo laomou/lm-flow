@@ -26,12 +26,13 @@ lmflow-v0.4.0-linux-x86_64/
 └── lib/              liblmflow_core.a · liblmflow_kernels.a · liblmflow.so
 ```
 
-Prefer the installed CMake target. It carries the core archive, bundled kernels, system libraries,
-and the platform-specific option that preserves every static kernel registrar:
+Prefer the installed `lmflow::kernels` target when the host needs bundled kernels. It carries
+the core archive, base/image kernel archive, system libraries, and the platform-specific option
+that preserves every static kernel registrar. `lmflow::lmflow` is core-only:
 
 ```cmake
 find_package(lmflow REQUIRED)
-target_link_libraries(my_host PRIVATE lmflow::lmflow)
+target_link_libraries(my_host PRIVATE lmflow::kernels)
 ```
 
 When invoking the linker directly, retain the entire kernels archive explicitly:
@@ -67,7 +68,8 @@ Consumers then need only:
 
 ```cmake
 find_package(lmflow REQUIRED)
-target_link_libraries(my_app PRIVATE lmflow::lmflow) # pure core + optional bundled kernels
+target_link_libraries(my_app PRIVATE lmflow::kernels) # core + static bundled base/image kernels
+# target_link_libraries(my_app PRIVATE lmflow::lmflow) # core only
 ```
 
 The imported target carries the include directory, the static library, and the system libraries it
@@ -78,16 +80,15 @@ needs, so nothing else has to be spelled out.
 ```bash
 cd lmflow/core
 cmake -B build -DCMAKE_BUILD_TYPE=Release \
-  -DLMFLOW_BUILD_SHARED_LIBS=ON -DLMFLOW_BUILD_KERNELS=ON
+  -DLMFLOW_BUILD_SHARED_LIBS=ON
 cmake --build build
 # → build/liblmflow_core.so + build/liblmflow.so; headers are in lmflow/include/lmflow
 ```
 
-`LMFLOW_BUILD_KERNELS` controls the separate official C++ kernels component. It defaults to `ON`;
-set it to `OFF` for a pure-Rust native library. The core Cargo crate never compiles C++.
-`LMFLOW_BUILD_FFMPEG_KERNELS` defaults to `OFF`; enable it with
-`LMFLOW_BUILD_KERNELS=ON` to build the optional audio/video kernels against
-FFmpeg development libraries installed on the target platform.
+The core Cargo crate never compiles C++. The root CMake build always builds the bundled
+base/image kernel archive as `liblmflow_kernels.a`; CLI and Python hosts load the equivalent
+`liblmflow_cpp_plugin` instead. Enable `LMFLOW_BUILD_FFMPEG_PLUGINS=ON` to build the optional
+audio/video kernels as plugins against FFmpeg development libraries installed on the build host.
 
 ## ABI version checking
 
@@ -705,7 +706,7 @@ static SDK archives and loadable plugins.
 
 > **Static-initialisation caveat.** `KernelRegistration` and `LMFLOW_REGISTER_KERNEL` declare static registrar objects,
 > which an ordinary static-library link may strip when nothing else references its object file.
-> `lmflow::lmflow` and `lmflow::kernels` preserve the complete bundled archive automatically
+> `lmflow::kernels` preserves the complete bundled kernel archive automatically
 > (`--whole-archive`, `-force_load`, or `/WHOLEARCHIVE`). Apply the equivalent option when
 > distributing custom kernels in your own static archive.
 
@@ -1371,11 +1372,12 @@ complete codec can replace the isolated implementation in `lmflow/cpp/kernels/cv
 
 ### Optional FFmpeg audio/video kernels
 
-These ten C++ kernels require FFmpeg 5.1+, an external system dependency that is not vendored.
-They can be linked into the bundled kernel archive with `LMFLOW_BUILD_FFMPEG_KERNELS=ON`, or built as
-separate audio/video plugins with `LMFLOW_BUILD_FFMPEG_PLUGINS=ON`. The latter is the default for CLI
-release packs: `bin/lmflow` stays FFmpeg-free and loads the plugins from `bin/kernels/`. The target
-machine must provide the FFmpeg shared libraries at runtime.
+These ten C++ kernels require FFmpeg 5.1+ for CLI plugin builds, or FFmpeg 7.x for Python runtime
+plugins. FFmpeg is an external system dependency and is not vendored. Build them as separate
+audio/video plugins with `LMFLOW_BUILD_FFMPEG_PLUGINS=ON`: `bin/lmflow` stays FFmpeg-free and loads
+the CLI plugins from `bin/kernels/`, while Python loads its runtime-loader plugins from the
+package `kernels/` directory. The target machine must provide compatible FFmpeg shared libraries
+at runtime.
 
 | Kernel | Input → output |
 | --- | --- |

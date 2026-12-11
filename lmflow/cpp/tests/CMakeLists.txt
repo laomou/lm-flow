@@ -17,19 +17,19 @@ add_test(NAME buffer_util_test COMMAND buffer_util_test)
 # 链接完整产物后，bundled C++ kernels 应靠静态注册自动可用，宿主不调用任何注册函数。
 add_executable(auto_register_test auto_register_test.cc)
 target_include_directories(auto_register_test PRIVATE "${LMFLOW_SRC}/include")
-target_link_libraries(auto_register_test PRIVATE lmflow::lmflow)
+target_link_libraries(auto_register_test PRIVATE lmflow::kernels)
 add_dependencies(auto_register_test flow_engine)
 add_test(NAME auto_register_test COMMAND auto_register_test)
 
 add_executable(compute_scalar_graph_test compute_scalar_graph_test.cc)
 target_include_directories(compute_scalar_graph_test PRIVATE "${LMFLOW_SRC}/include")
-target_link_libraries(compute_scalar_graph_test PRIVATE lmflow::lmflow)
+target_link_libraries(compute_scalar_graph_test PRIVATE lmflow::kernels)
 add_dependencies(compute_scalar_graph_test flow_engine)
 add_test(NAME compute_scalar_graph_test COMMAND compute_scalar_graph_test)
 
 add_executable(invert_graph_test invert_graph_test.cc)
 target_include_directories(invert_graph_test PRIVATE "${LMFLOW_SRC}/include")
-target_link_libraries(invert_graph_test PRIVATE lmflow::lmflow)
+target_link_libraries(invert_graph_test PRIVATE lmflow::kernels)
 add_dependencies(invert_graph_test flow_engine)
 add_test(NAME invert_graph_test COMMAND invert_graph_test)
 
@@ -40,7 +40,7 @@ add_executable(numeric_boundary_test
   "${LMFLOW_SRC}/cpp/tests/kernels/stringify.cc")
 target_include_directories(numeric_boundary_test PRIVATE
   "${LMFLOW_SRC}/include" "${LMFLOW_SRC}/cpp/kernels")
-target_link_libraries(numeric_boundary_test PRIVATE lmflow::lmflow)
+target_link_libraries(numeric_boundary_test PRIVATE lmflow::kernels)
 add_dependencies(numeric_boundary_test flow_engine)
 add_test(NAME numeric_boundary_test COMMAND numeric_boundary_test)
 
@@ -63,20 +63,20 @@ add_test(NAME buffer_allocation_failure_test COMMAND buffer_allocation_failure_t
 # ---- C++ RAII host API tests ----
 add_executable(host_raii_test host_raii_test.cc)
 target_include_directories(host_raii_test PRIVATE "${LMFLOW_SRC}/include")
-target_link_libraries(host_raii_test PRIVATE lmflow::lmflow)
+target_link_libraries(host_raii_test PRIVATE lmflow::kernels)
 add_dependencies(host_raii_test flow_engine)
 add_test(NAME host_raii_test COMMAND host_raii_test)
 
 add_executable(packet_transfer_test packet_transfer_test.cc)
 target_include_directories(packet_transfer_test PRIVATE "${LMFLOW_SRC}/include")
-target_link_libraries(packet_transfer_test PRIVATE lmflow::lmflow)
+target_link_libraries(packet_transfer_test PRIVATE lmflow::kernels)
 add_dependencies(packet_transfer_test flow_engine)
 add_test(NAME packet_transfer_test COMMAND packet_transfer_test)
 
 # Rust-native Mat through the C ABI and C++ RAII wrapper.
 add_executable(mat_test mat_test.cc)
 target_include_directories(mat_test PRIVATE "${LMFLOW_SRC}/include")
-target_link_libraries(mat_test PRIVATE lmflow::lmflow)
+target_link_libraries(mat_test PRIVATE lmflow::kernels)
 add_dependencies(mat_test flow_engine)
 add_test(NAME mat_test COMMAND mat_test)
 
@@ -88,7 +88,7 @@ if(LMFLOW_BUILD_CLI)
   add_test(NAME lmflow_cli_smoke
       COMMAND "${CMAKE_COMMAND}"
               "-DCLI=${_lmflow_cli_binary}"
-              "-DPLUGIN_MODE=${LMFLOW_BUILD_KERNEL_PLUGINS}"
+              "-DPLUGIN_MODE=ON"
               "-DEXAMPLE_DIR=${CMAKE_CURRENT_BINARY_DIR}/cli_example"
               -P "${CMAKE_CURRENT_SOURCE_DIR}/cli_smoke.cmake")
   set_tests_properties(lmflow_cli_smoke PROPERTIES LABELS "cli")
@@ -174,33 +174,29 @@ endif()
 add_executable(image_io_graph_test image_io_graph_test.cc)
 target_include_directories(image_io_graph_test PRIVATE
   "${LMFLOW_SRC}/include" "${LMFLOW_ROOT}/third_party/stb")
-target_link_libraries(image_io_graph_test PRIVATE lmflow::lmflow)
+target_link_libraries(image_io_graph_test PRIVATE lmflow::kernels)
 add_dependencies(image_io_graph_test flow_engine)
 add_test(NAME image_io_graph_test COMMAND image_io_graph_test)
 
 # Optional FFmpeg audio/video kernels: exercise real encode/decode graphs without
 # requiring the ffmpeg executable or external media fixtures.
-if(LMFLOW_BUILD_FFMPEG_KERNELS OR LMFLOW_BUILD_FFMPEG_PLUGINS)
+if(_lmflow_build_cli_ffmpeg_plugins)
   add_executable(ffmpeg_graph_test ffmpeg_graph_test.cc)
   target_include_directories(ffmpeg_graph_test PRIVATE
     "${LMFLOW_SRC}/include" "${LMFLOW_SRC}/cpp/kernels")
-  if(LMFLOW_BUILD_FFMPEG_PLUGINS)
-    # Plugin mode keeps the wrappers out of the static archive. Compile them
-    # into this codec test only, with normal direct registration.
-    file(GLOB _ffmpeg_test_sources CONFIGURE_DEPENDS
-         "${LMFLOW_SRC}/cpp/kernels/audio/*.cc"
-         "${LMFLOW_SRC}/cpp/kernels/video/*.cc")
-    target_sources(ffmpeg_graph_test PRIVATE
-      ${_ffmpeg_test_sources} "${LMFLOW_SRC}/cpp/abi_assert.cc")
-    target_link_libraries(ffmpeg_graph_test PRIVATE lmflow::core PkgConfig::FFMPEG)
-  else()
-    target_link_libraries(ffmpeg_graph_test PRIVATE lmflow::lmflow PkgConfig::FFMPEG)
-  endif()
+  # Plugin mode keeps the wrappers out of the static archive. Compile them
+  # into this codec test only, with normal direct registration.
+  file(GLOB _ffmpeg_test_sources CONFIGURE_DEPENDS
+       "${LMFLOW_SRC}/cpp/kernels/audio/*.cc"
+       "${LMFLOW_SRC}/cpp/kernels/video/*.cc")
+  target_sources(ffmpeg_graph_test PRIVATE
+    ${_ffmpeg_test_sources} "${LMFLOW_SRC}/cpp/abi_assert.cc")
+  target_link_libraries(ffmpeg_graph_test PRIVATE lmflow::core PkgConfig::FFMPEG)
   add_dependencies(ffmpeg_graph_test flow_engine)
   add_test(NAME ffmpeg_graph_test COMMAND ffmpeg_graph_test)
   set_tests_properties(ffmpeg_graph_test PROPERTIES LABELS "ffmpeg")
 
-  if(LMFLOW_BUILD_FFMPEG_PLUGINS)
+  if(_lmflow_build_cli_ffmpeg_plugins)
     set(_ffmpeg_fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/ffmpeg_plugin_media")
     add_test(NAME ffmpeg_plugin_fixture
       COMMAND ffmpeg_graph_test --fixture-wav
