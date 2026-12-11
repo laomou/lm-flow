@@ -6,6 +6,8 @@ install(FILES
     "${LMFLOW_SRC}/include/lmflow/flow.hpp"
     "${LMFLOW_SRC}/include/lmflow/flow_platform_log.hpp"
     "${LMFLOW_SRC}/include/lmflow/mat.hpp"
+    "${LMFLOW_SRC}/include/lmflow/plugin.h"
+    "${LMFLOW_SRC}/include/lmflow/plugin.hpp"
     DESTINATION include/lmflow)
 
 # Cargo owns the pure Rust archive, so install it as a file rather than a CMake target.

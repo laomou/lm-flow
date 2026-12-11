@@ -1,4 +1,5 @@
 use std::env;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 fn values_from_env(name: &str) -> Vec<String> {
@@ -30,6 +31,90 @@ fn ffmpeg_values(env_name: &str, file_env_name: &str) -> Vec<String> {
     values_from_file(file_env_name).unwrap_or_else(|| values_from_env(env_name))
 }
 
+fn exported_abi_symbols(header: &str) -> Vec<String> {
+    let mut symbols = Vec::new();
+    for line in header.lines() {
+        let line = line.trim();
+        if line.starts_with("/*") || line.starts_with('*') || line.starts_with("//") {
+            continue;
+        }
+        let Some(start) = line.find("lmflow_") else {
+            continue;
+        };
+        let candidate = &line[start..];
+        let Some(end) = candidate.find('(') else {
+            continue;
+        };
+        let name = &candidate[..end];
+        if name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+        {
+            symbols.push(name.to_string());
+        }
+    }
+    symbols.sort();
+    symbols.dedup();
+    symbols
+}
+
+fn export_host_abi() {
+    let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    let header = manifest.join("../include/lmflow/flow.h");
+    println!("cargo:rerun-if-changed={}", header.display());
+    let header = fs::read_to_string(&header)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", header.display()));
+    let symbols = exported_abi_symbols(&header);
+    assert!(
+        symbols
+            .iter()
+            .any(|symbol| symbol == "lmflow_register_kernel_with_language"),
+        "flow.h did not expose kernel registration"
+    );
+
+    let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    match env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("linux") => {
+            let script = out_dir.join("lmflow_host.exports");
+            fs::write(&script, "{\n  global: lmflow_*;\n  local: *;\n};\n").unwrap();
+            println!(
+                "cargo:rustc-link-arg=-Wl,--version-script={}",
+                script.display()
+            );
+            println!("cargo:rustc-link-arg=-Wl,--export-dynamic");
+        }
+        Ok("macos") => {
+            let list = out_dir.join("lmflow_host.exports");
+            let contents = symbols
+                .iter()
+                .map(|symbol| format!("_{symbol}\n"))
+                .collect::<String>();
+            fs::write(&list, contents).unwrap();
+            println!(
+                "cargo:rustc-link-arg=-Wl,-exported_symbols_list,{}",
+                list.display()
+            );
+        }
+        Ok("windows") => {
+            let definition = out_dir.join("lmflow_host.def");
+            let mut contents = String::from("EXPORTS\n");
+            for symbol in symbols {
+                contents.push_str(&format!("  {symbol}\n"));
+            }
+            fs::write(&definition, contents).unwrap();
+            println!("cargo:rustc-link-arg=/DEF:{}", definition.display());
+            if let Some(import_library) = env::var_os("LMFLOW_CLI_IMPORT_LIB") {
+                println!(
+                    "cargo:rustc-link-arg=/IMPLIB:{}",
+                    PathBuf::from(import_library).display()
+                );
+            }
+            println!("cargo:rerun-if-env-changed=LMFLOW_CLI_IMPORT_LIB");
+        }
+        _ => {}
+    }
+}
+
 fn main() {
     println!("cargo:rerun-if-env-changed=LMFLOW_KERNELS_ARCHIVE");
     println!("cargo:rerun-if-env-changed=LMFLOW_CXX_RUNTIME");
@@ -56,6 +141,8 @@ fn main() {
             println!("cargo:rustc-link-lib=dylib={lib}");
         }
     }
+
+    export_host_abi();
 
     let Some(archive) = env::var_os("LMFLOW_KERNELS_ARCHIVE") else {
         return;

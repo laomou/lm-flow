@@ -1387,6 +1387,12 @@ therefore needs the corresponding FFmpeg shared libraries at runtime.
 See [`lmflow/examples/ffmpeg/`](https://github.com/laomou/lmflow/tree/main/lmflow/examples/ffmpeg)
 for graph examples, options, packet metadata, platform capture defaults, and the current
 whole-stream memory and cooperative-cancellation limitations.
+## Kernel plugins
+
+The CLI can load out-of-tree C/C++ shared libraries from `kernels/` next to the executable or
+`LMFLOW_KERNEL_PATH`. Plugins use the versioned ABI in `lmflow/plugin.h` / `lmflow/plugin.hpp` and
+register the same kernels and packet types as built-ins. See the
+[kernel plugin guide](https://github.com/laomou/lmflow/blob/main/docs/kernel-plugins.md) for authoring, discovery, platform linking, and security.
 
 ## Mobile embedding
 
