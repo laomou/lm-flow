@@ -194,6 +194,7 @@ bool LoadLocked() {
         LMFLOW_FFMPEG_RUNTIME_RESOLVE(avcodec_find_encoder_by_name)
         LMFLOW_FFMPEG_RUNTIME_RESOLVE(avcodec_free_context)
         LMFLOW_FFMPEG_RUNTIME_RESOLVE(avcodec_open2)
+        LMFLOW_FFMPEG_RUNTIME_RESOLVE(avcodec_parameters_copy)
         LMFLOW_FFMPEG_RUNTIME_RESOLVE(avcodec_parameters_from_context)
         LMFLOW_FFMPEG_RUNTIME_RESOLVE(avcodec_parameters_to_context)
         LMFLOW_FFMPEG_RUNTIME_RESOLVE(avcodec_receive_frame)
@@ -201,6 +202,9 @@ bool LoadLocked() {
         LMFLOW_FFMPEG_RUNTIME_RESOLVE(avcodec_send_frame)
         LMFLOW_FFMPEG_RUNTIME_RESOLVE(avcodec_send_packet)
         LMFLOW_FFMPEG_RUNTIME_RESOLVE(avcodec_version)
+#if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(61, 13, 100)
+        LMFLOW_FFMPEG_RUNTIME_RESOLVE(avcodec_get_supported_config)
+#endif
         break;
       case 4:
         LMFLOW_FFMPEG_RUNTIME_RESOLVE(avio_alloc_context)
