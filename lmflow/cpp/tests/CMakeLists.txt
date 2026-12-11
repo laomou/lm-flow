@@ -98,7 +98,8 @@ if(LMFLOW_BUILD_CLI)
   file(MAKE_DIRECTORY "${_plugin_fixture_dir}")
 
   add_library(lmflow_plugin_fixture MODULE
-    "${CMAKE_CURRENT_SOURCE_DIR}/kernels/plugin_fixture.cc")
+    "${CMAKE_CURRENT_SOURCE_DIR}/kernels/plugin_fixture.cc"
+    "${CMAKE_CURRENT_SOURCE_DIR}/kernels/plugin_extra.cc")
   set_target_properties(lmflow_plugin_fixture PROPERTIES
     PREFIX ""
     OUTPUT_NAME "lmflow_plugin_fixture"
@@ -129,6 +130,13 @@ if(LMFLOW_BUILD_CLI)
     OUTPUT_NAME "lmflow_plugin_missing_symbol"
     LIBRARY_OUTPUT_DIRECTORY "${_plugin_fixture_dir}"
     RUNTIME_OUTPUT_DIRECTORY "${_plugin_fixture_dir}")
+
+  # CMake emits .so for MODULE targets on macOS by default, but the CLI scans
+  # the native dylib suffix. Keep fixture names consistent with host discovery.
+  if(APPLE)
+    set_property(TARGET lmflow_plugin_fixture lmflow_plugin_abi_mismatch
+                 lmflow_plugin_missing_symbol APPEND PROPERTY SUFFIX ".dylib")
+  endif()
 
   add_test(NAME kernel_plugin_cli
     COMMAND "${CMAKE_COMMAND}"

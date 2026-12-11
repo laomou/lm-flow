@@ -13,6 +13,16 @@
 
 #include "flow.h"
 
+#ifndef LMFLOW_PLUGIN_EXPORT
+#if defined(_WIN32)
+#define LMFLOW_PLUGIN_EXPORT __declspec(dllexport)
+#elif defined(__GNUC__) || defined(__clang__)
+#define LMFLOW_PLUGIN_EXPORT __attribute__((visibility("default")))
+#else
+#define LMFLOW_PLUGIN_EXPORT
+#endif
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -32,8 +42,9 @@ typedef struct LMFlowKernelPluginApi {
   void (*set_error)(const char* message);
 } LMFlowKernelPluginApi;
 
-uint32_t lmflow_kernel_plugin_abi_version(void);
-LMFlowStatus lmflow_kernel_plugin_register(const LMFlowKernelPluginApi* api);
+LMFLOW_PLUGIN_EXPORT uint32_t lmflow_kernel_plugin_abi_version(void);
+LMFLOW_PLUGIN_EXPORT LMFlowStatus lmflow_kernel_plugin_register(
+    const LMFlowKernelPluginApi* api);
 
 #ifdef __cplusplus
 }

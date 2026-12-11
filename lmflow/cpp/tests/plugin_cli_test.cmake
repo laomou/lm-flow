@@ -96,7 +96,7 @@ endfunction()
 
 # Default discovery: kernels/ next to the executable.
 _expect_success("${_default_bin}/${_cli_name}" "${_work}" _out _err kernels --json)
-foreach(_name PluginScale PluginTypedSource PluginTypedSink)
+foreach(_name PluginScale PluginTypedSource PluginTypedSink PluginExtraSource)
   string(FIND "${_out}" "\"${_name}\"" _position)
   if(_position EQUAL -1)
     message(FATAL_ERROR "default discovery did not list ${_name}: ${_out}${_err}")
@@ -180,6 +180,6 @@ _expect_failure("${_failure_bin}/${_cli_name}" "${_mismatch_dir}"
 _expect_failure("${_failure_bin}/${_cli_name}" "${_missing_symbol_dir}"
                 "does not export lmflow_kernel_plugin_abi_version" "${_work}")
 _expect_failure("${_failure_bin}/${_cli_name}" "${_duplicate_dir}"
-                "already registered" "${_work}")
+                "registered more than once" "${_work}")
 
 message(STATUS "plugin CLI integration test passed")

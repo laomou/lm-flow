@@ -15,16 +15,6 @@
 #endif
 #include "flow.hpp"
 
-#ifndef LMFLOW_PLUGIN_EXPORT
-#if defined(_WIN32)
-#define LMFLOW_PLUGIN_EXPORT __declspec(dllexport)
-#elif defined(__GNUC__) || defined(__clang__)
-#define LMFLOW_PLUGIN_EXPORT __attribute__((visibility("default")))
-#else
-#define LMFLOW_PLUGIN_EXPORT
-#endif
-#endif
-
 namespace lmflow {
 
 inline LMFlowStatus RegisterKernelPlugin(const LMFlowKernelPluginApi* api) {
