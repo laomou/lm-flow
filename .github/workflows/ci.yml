@@ -161,7 +161,7 @@ jobs:
       - name: configure + build + ctest
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release \
-            -DLMFLOW_BUILD_SHARED_LIBS=OFF -DLMFLOW_BUILD_KERNELS=ON \
+            -DLMFLOW_BUILD_SHARED_LIBS=OFF \
             -DLMFLOW_BUILD_CLI=ON -DLMFLOW_BUILD_BENCHMARKS=ON
           cmake --build build -j
           ctest --test-dir build --output-on-failure
@@ -191,19 +191,16 @@ jobs:
             -Dlmflow_DIR=/tmp/sdk/lib/cmake/lmflow
           cmake --build /tmp/ex
           /tmp/ex/sdk_raii_smoke
-      - name: 动态完整库 + 纯 core + kernels 关闭
+      - name: 动态完整库(core-only)
         run: |
           cmake -B build-shared -DCMAKE_BUILD_TYPE=Release \
-            -DLMFLOW_BUILD_SHARED_LIBS=ON -DLMFLOW_BUILD_KERNELS=ON
+            -DLMFLOW_BUILD_SHARED_LIBS=ON
           cmake --build build-shared -j
           test -f build-shared/liblmflow.so
           test -f build-shared/liblmflow_core.so
           g++ -std=c++17 -Ilmflow/include lmflow/cpp/tests/shared_c_abi_smoke.cc \
             -Lbuild-shared -Wl,-rpath,"$PWD/build-shared" -llmflow -o /tmp/shared_host
           /tmp/shared_host
-          cmake -B build-core-only -DCMAKE_BUILD_TYPE=Release \
-            -DLMFLOW_BUILD_SHARED_LIBS=ON -DLMFLOW_BUILD_KERNELS=OFF
-          cmake --build build-core-only -j
       - uses: ./.github/actions/cache-apt-pkgs
         with: { packages: ninja-build, key: ninja }
       - name: 多配置生成器下 cargo profile 必须跟随 --config
@@ -374,7 +371,7 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           cmake -S . -B build-windows -A x64 `
-            -DLMFLOW_BUILD_SHARED_LIBS=OFF -DLMFLOW_BUILD_KERNELS=ON -DLMFLOW_BUILD_CLI=ON
+            -DLMFLOW_BUILD_SHARED_LIBS=OFF -DLMFLOW_BUILD_CLI=ON
           cmake --build build-windows --config Debug --parallel
           ctest --test-dir build-windows -C Debug --output-on-failure
           cmake --build build-windows --config Release --parallel
@@ -399,7 +396,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $prefix = "$env:RUNNER_TEMP\lmflow-shared-sdk"
           cmake -S . -B build-windows-shared -A x64 `
-            -DLMFLOW_BUILD_SHARED_LIBS=ON -DLMFLOW_BUILD_KERNELS=ON -DLMFLOW_BUILD_TESTS=OFF
+            -DLMFLOW_BUILD_SHARED_LIBS=ON -DLMFLOW_BUILD_TESTS=OFF
           cmake --build build-windows-shared --config Release --parallel
           cmake --install build-windows-shared --config Release --prefix $prefix
           cmake -S lmflow/cpp/tests/sdk_consumer `
@@ -454,7 +451,7 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-21 \
             -DCMAKE_BUILD_TYPE=Release -DLMFLOW_BUILD_SHARED_LIBS=OFF \
-            -DLMFLOW_BUILD_KERNELS=ON -DLMFLOW_BUILD_TESTS=OFF \
+            -DLMFLOW_BUILD_TESTS=OFF \
             -DLMFLOW_RUST_TARGET=aarch64-linux-android
           cmake --build /tmp/lmflow-android --parallel
       # Vulkan adapter 在 Android 上单独编一遍。两点与上面不同,都是必需的:
@@ -478,7 +475,7 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-31 \
             -DCMAKE_BUILD_TYPE=Release -DLMFLOW_BUILD_SHARED_LIBS=OFF \
-            -DLMFLOW_BUILD_KERNELS=ON -DLMFLOW_BUILD_TESTS=ON \
+            -DLMFLOW_BUILD_TESTS=ON \
             -DLMFLOW_BUILD_VULKAN_ADAPTER=ON \
             -DLMFLOW_RUST_TARGET=aarch64-linux-android
           cmake --build /tmp/lmflow-android-vk --parallel
