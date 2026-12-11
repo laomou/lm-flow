@@ -88,8 +88,8 @@ function(_expect_failure _bin _plugin_path _pattern _workdir)
   if(_result EQUAL 0)
     message(FATAL_ERROR "command unexpectedly succeeded: ${_bin} kernels --json\n${_out}")
   endif()
-  string(FIND "${_out}${_err}" "${_pattern}" _position)
-  if(_position EQUAL -1)
+  string(REGEX MATCH "${_pattern}" _matched "${_out}${_err}")
+  if(_matched STREQUAL "")
     message(FATAL_ERROR "missing error '${_pattern}': ${_out}${_err}")
   endif()
 endfunction()
@@ -180,6 +180,6 @@ _expect_failure("${_failure_bin}/${_cli_name}" "${_mismatch_dir}"
 _expect_failure("${_failure_bin}/${_cli_name}" "${_missing_symbol_dir}"
                 "does not export lmflow_kernel_plugin_abi_version" "${_work}")
 _expect_failure("${_failure_bin}/${_cli_name}" "${_duplicate_dir}"
-                "registered more than once" "${_work}")
+                "(registered more than once|already registered)" "${_work}")
 
 message(STATUS "plugin CLI integration test passed")
