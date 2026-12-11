@@ -3,8 +3,14 @@
 
 set(_lmflow_optimized "$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>")
 
-if(LMFLOW_BUILD_FFMPEG_KERNELS AND NOT LMFLOW_BUILD_KERNELS)
-  message(FATAL_ERROR "LMFLOW_BUILD_FFMPEG_KERNELS requires LMFLOW_BUILD_KERNELS=ON")
+if((LMFLOW_BUILD_FFMPEG_KERNELS OR LMFLOW_BUILD_FFMPEG_PLUGINS) AND NOT LMFLOW_BUILD_KERNELS)
+  message(FATAL_ERROR "LMFLOW_BUILD_FFMPEG_KERNELS and LMFLOW_BUILD_FFMPEG_PLUGINS require LMFLOW_BUILD_KERNELS=ON")
+endif()
+if(LMFLOW_BUILD_FFMPEG_KERNELS AND LMFLOW_BUILD_FFMPEG_PLUGINS)
+  message(FATAL_ERROR "LMFLOW_BUILD_FFMPEG_KERNELS and LMFLOW_BUILD_FFMPEG_PLUGINS are mutually exclusive")
+endif()
+if(LMFLOW_BUILD_FFMPEG_PLUGINS AND NOT LMFLOW_BUILD_CLI)
+  message(FATAL_ERROR "LMFLOW_BUILD_FFMPEG_PLUGINS requires LMFLOW_BUILD_CLI=ON")
 endif()
 
 if(MSVC)
@@ -130,11 +136,13 @@ if(LMFLOW_BUILD_KERNELS)
   file(GLOB _lmflow_kernel_sources CONFIGURE_DEPENDS
        "${LMFLOW_SRC}/cpp/kernels/*.cc"
        "${LMFLOW_SRC}/cpp/kernels/cv/*.cc")
-  if(LMFLOW_BUILD_FFMPEG_KERNELS)
+  if(LMFLOW_BUILD_FFMPEG_KERNELS OR LMFLOW_BUILD_FFMPEG_PLUGINS)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
       libavformat>=59 libavcodec>=59 libavutil>=57 libavdevice>=59
       libswresample>=4 libswscale>=5)
+  endif()
+  if(LMFLOW_BUILD_FFMPEG_KERNELS)
     file(GLOB _lmflow_ffmpeg_sources CONFIGURE_DEPENDS
          "${LMFLOW_SRC}/cpp/kernels/audio/*.cc"
          "${LMFLOW_SRC}/cpp/kernels/video/*.cc")
@@ -274,4 +282,42 @@ if(LMFLOW_BUILD_CLI)
     DEPENDS ${_lmflow_cli_depends}
     COMMENT "cargo build ($<IF:${_lmflow_optimized},release,dev> profile) — lmflow CLI"
     COMMAND_EXPAND_LISTS VERBATIM USES_TERMINAL)
+endif()
+
+if(LMFLOW_BUILD_FFMPEG_PLUGINS)
+  # The same wrapper sources are compiled with deferred registration for each
+  # plugin. They must not enter lmflow_kernels_archive in this mode, and the
+  # plugins resolve lmflow_* from the host executable instead of linking a
+  # second copy of the engine.
+  function(_lmflow_add_ffmpeg_plugin target entry_dir)
+    file(GLOB _sources CONFIGURE_DEPENDS
+         "${LMFLOW_SRC}/cpp/kernels/${entry_dir}/*.cc")
+    add_library(${target} MODULE
+      "${LMFLOW_SRC}/cpp/plugins/ffmpeg_${entry_dir}.cc"
+      ${_sources})
+    set_target_properties(${target} PROPERTIES
+      OUTPUT_NAME "${target}"
+      PREFIX "lib"
+      POSITION_INDEPENDENT_CODE ON
+      LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/kernels"
+      RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/kernels")
+    target_compile_features(${target} PRIVATE cxx_std_17)
+    target_compile_definitions(${target} PRIVATE LMFLOW_KERNEL_PLUGIN=1)
+    target_include_directories(${target} PRIVATE
+      "${LMFLOW_SRC}/include" "${LMFLOW_SRC}/cpp/kernels")
+    target_link_libraries(${target} PRIVATE PkgConfig::FFMPEG)
+    add_dependencies(${target} lmflow_cli)
+    if(WIN32)
+      target_link_libraries(${target} PRIVATE "${_lmflow_cli_import_lib}")
+    elseif(APPLE)
+      target_link_options(${target} PRIVATE "-Wl,-undefined,dynamic_lookup")
+      set_property(TARGET ${target} APPEND PROPERTY SUFFIX ".dylib")
+    elseif(FFMPEG_LIBRARY_DIRS)
+      set_target_properties(${target} PROPERTIES
+        INSTALL_RPATH "${FFMPEG_LIBRARY_DIRS}")
+    endif()
+  endfunction()
+
+  _lmflow_add_ffmpeg_plugin(lmflow_audio_plugin audio)
+  _lmflow_add_ffmpeg_plugin(lmflow_video_plugin video)
 endif()

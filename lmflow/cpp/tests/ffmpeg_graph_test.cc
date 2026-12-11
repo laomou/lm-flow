@@ -389,8 +389,20 @@ void TestVideoRoundTrip(const TempDir& dir) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
   try {
+    if (argc == 3 && std::strcmp(argv[1], "--fixture-wav") == 0) {
+      constexpr int kSampleRate = 8000;
+      constexpr int kFrames = 2400;
+      std::vector<int16_t> pcm(static_cast<size_t>(kFrames));
+      for (int i = 0; i < kFrames; ++i) {
+        const double phase = 2.0 * 3.14159265358979323846 * 440.0 * i / kSampleRate;
+        pcm[static_cast<size_t>(i)] = static_cast<int16_t>(12000.0 * std::sin(phase));
+      }
+      fs::create_directories(fs::path(argv[2]).parent_path());
+      WriteWav(argv[2], kSampleRate, 1, pcm);
+      return 0;
+    }
     const TempDir dir;
     TestAudioRoundTrip(dir);
     TestVideoRoundTrip(dir);

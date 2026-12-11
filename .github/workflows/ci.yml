@@ -569,6 +569,24 @@ jobs:
             jq -e --arg kernel "$kernel" 'any(.kernels[]; .name == $kernel)' \
               /tmp/lmflow-ffmpeg-kernels.json > /dev/null
           done
+      - name: 构建并测试 FFmpeg 插件包
+        run: |
+          cmake -S . -B build-ffmpeg-plugins -DCMAKE_BUILD_TYPE=Release \
+            -DLMFLOW_BUILD_SHARED_LIBS=OFF -DLMFLOW_BUILD_KERNELS=ON \
+            -DLMFLOW_BUILD_FFMPEG_PLUGINS=ON -DLMFLOW_BUILD_TESTS=ON \
+            -DLMFLOW_BUILD_CLI=ON
+          cmake --build build-ffmpeg-plugins --parallel
+          ctest --test-dir build-ffmpeg-plugins --output-on-failure
+      - name: 插件包安装后可发现全部 FFmpeg 算子
+        run: |
+          cmake --install build-ffmpeg-plugins --prefix /tmp/lmflow-ffmpeg-plugin-sdk
+          /tmp/lmflow-ffmpeg-plugin-sdk/bin/lmflow kernels --json > /tmp/lmflow-plugin-kernels.json
+          for kernel in AudioCapture AudioFileRead AudioFileWrite AudioDecode AudioEncode \
+            VideoCapture VideoFileRead VideoFileWrite VideoDecodeH264 VideoEncodeH264 \
+            VideoDecodeH265 VideoEncodeH265; do
+            jq -e --arg kernel "$kernel" 'any(.kernels[]; .name == $kernel)' \
+              /tmp/lmflow-plugin-kernels.json > /dev/null
+          done
 
   # ================================ integration (OpenCL) ================================
 

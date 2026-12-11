@@ -17,7 +17,9 @@ to each GitHub Release.
   format with the `format` option (`mp3` or `wav`). Enable `LMFLOW_BUILD_FFMPEG_KERNELS=ON` and install
   the target-platform FFmpeg development libraries; FFmpeg is not vendored or downloaded. Examples
   live in `lmflow/examples/ffmpeg/`. CI builds and tests the FFmpeg configuration, and desktop
-  releases add `linux-x86_64-ffmpeg` and `macos-arm64-ffmpeg` SDK variants; FFmpeg remains
+  releases add `linux-x86_64-ffmpeg` and `macos-arm64-ffmpeg` SDK variants. The new
+  `LMFLOW_BUILD_FFMPEG_PLUGINS=ON` mode packages the 12 media operators under
+  `bin/kernels/` and keeps the CLI FFmpeg-free; the release variants use this plugin layout. FFmpeg remains
   an external runtime shared-library dependency.
 
 ## [0.4.0] — 2026-12-10

@@ -50,13 +50,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: linux-x86_64, ffmpeg: "OFF",  os: ubuntu-latest, target: x86_64-unknown-linux-gnu, shared: "ON", cli: "ON" }
-          - { name: linux-x86_64-ffmpeg, os: ubuntu-latest, target: x86_64-unknown-linux-gnu, apt: pkg-config libavformat-dev libavcodec-dev libavutil-dev libavdevice-dev libswresample-dev libswscale-dev, shared: "ON", cli: "ON", ffmpeg: "ON" }
-          - { name: linux-aarch64, ffmpeg: "OFF", os: ubuntu-latest, target: aarch64-unknown-linux-gnu, apt: gcc-aarch64-linux-gnu g++-aarch64-linux-gnu, shared: "ON", cli: "ON" }
-          - { name: macos-arm64, ffmpeg: "OFF",   os: macos-latest,  target: aarch64-apple-darwin, shared: "ON", cli: "ON" }
-          - { name: macos-arm64-ffmpeg, os: macos-latest, target: aarch64-apple-darwin, shared: "ON", cli: "ON", ffmpeg: "ON" }
-          - { name: ios-arm64, ffmpeg: "OFF",     os: macos-latest,  target: aarch64-apple-ios, ios: true, shared: "OFF", cli: "OFF" }
-          - { name: android-arm64, ffmpeg: "OFF", os: ubuntu-latest, target: aarch64-linux-android, ndk: true, shared: "OFF", cli: "OFF" }
+          - { name: linux-x86_64, plugins: "OFF",  os: ubuntu-latest, target: x86_64-unknown-linux-gnu, shared: "ON", cli: "ON" }
+          - { name: linux-x86_64-ffmpeg, os: ubuntu-latest, target: x86_64-unknown-linux-gnu, apt: pkg-config libavformat-dev libavcodec-dev libavutil-dev libavdevice-dev libswresample-dev libswscale-dev, shared: "ON", cli: "ON", plugins: "ON" }
+          - { name: linux-aarch64, plugins: "OFF", os: ubuntu-latest, target: aarch64-unknown-linux-gnu, apt: gcc-aarch64-linux-gnu g++-aarch64-linux-gnu, shared: "ON", cli: "ON" }
+          - { name: macos-arm64, plugins: "OFF",   os: macos-latest,  target: aarch64-apple-darwin, shared: "ON", cli: "ON" }
+          - { name: macos-arm64-ffmpeg, os: macos-latest, target: aarch64-apple-darwin, shared: "ON", cli: "ON", plugins: "ON" }
+          - { name: ios-arm64, plugins: "OFF",     os: macos-latest,  target: aarch64-apple-ios, ios: true, shared: "OFF", cli: "OFF" }
+          - { name: android-arm64, plugins: "OFF", os: ubuntu-latest, target: aarch64-linux-android, ndk: true, shared: "OFF", cli: "OFF" }
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -69,7 +69,7 @@ jobs:
           packages: ${{ matrix.apt }}
           key: ${{ matrix.name }}
       - name: FFmpeg(macOS)
-        if: matrix.ffmpeg == 'ON' && runner.os == 'macOS'
+        if: matrix.plugins == 'ON' && runner.os == 'macOS'
         run: brew install ffmpeg pkg-config
       - name: 环境(linux-aarch64 链接器 / Android NDK)
         run: |
@@ -92,7 +92,7 @@ jobs:
             -DLMFLOW_BUILD_TESTS=OFF
             -DLMFLOW_BUILD_KERNELS=ON
             -DLMFLOW_BUILD_CLI=${{ matrix.cli }}
-            -DLMFLOW_BUILD_FFMPEG_KERNELS=${{ matrix.ffmpeg }}
+            -DLMFLOW_BUILD_FFMPEG_PLUGINS=${{ matrix.plugins }}
             -DLMFLOW_BUILD_SHARED_LIBS=${{ matrix.shared }}
             -DLMFLOW_RUST_TARGET=${{ matrix.target }}
           )
@@ -131,11 +131,17 @@ jobs:
           fi
           if [ "${{ matrix.cli }}" = "ON" ]; then
             test -x "$PKG/bin/lmflow"
-            if [ "${{ matrix.ffmpeg }}" = "ON" ] || [ "${{ matrix.name }}" = "linux-x86_64" ] || [ "${{ matrix.name }}" = "macos-arm64" ]; then
+            if [ "${{ matrix.cli }}" = "ON" ]; then
               "$PKG/bin/lmflow" --version
               KERNELS_JSON="$("$PKG/bin/lmflow" kernels --json)"
               printf '%s\n' "$KERNELS_JSON" | grep -q '"name":"ScaleKernel"'
-              if [ "${{ matrix.ffmpeg }}" = "ON" ]; then
+              if [ "${{ matrix.plugins }}" = "ON" ]; then
+                # Base CLI is FFmpeg-free; the adjacent kernels pack supplies media operators.
+                mv "$PKG/bin/kernels" "$PKG/kernels.saved"
+                BASE_JSON="$("$PKG/bin/lmflow" kernels --json)"
+                ! printf '%s\n' "$BASE_JSON" | grep -q '"name":"AudioCapture"'
+                mv "$PKG/kernels.saved" "$PKG/bin/kernels"
+                KERNELS_JSON="$("$PKG/bin/lmflow" kernels --json)"
                 for KERNEL in AudioCapture AudioFileRead AudioFileWrite AudioDecode AudioEncode VideoCapture VideoFileRead VideoFileWrite VideoDecodeH264 VideoEncodeH264 VideoDecodeH265 VideoEncodeH265; do
                   printf '%s\n' "$KERNELS_JSON" | grep -q "\"name\":\"$KERNEL\""
                 done
