@@ -100,3 +100,15 @@ target_include_directories(image_io_graph_test PRIVATE
 target_link_libraries(image_io_graph_test PRIVATE lmflow::lmflow)
 add_dependencies(image_io_graph_test flow_engine)
 add_test(NAME image_io_graph_test COMMAND image_io_graph_test)
+
+# Optional FFmpeg audio/video kernels: exercise real encode/decode graphs without
+# requiring the ffmpeg executable or external media fixtures.
+if(LMFLOW_BUILD_FFMPEG_KERNELS)
+  add_executable(ffmpeg_graph_test ffmpeg_graph_test.cc)
+  target_include_directories(ffmpeg_graph_test PRIVATE
+    "${LMFLOW_SRC}/include" "${LMFLOW_SRC}/cpp/kernels")
+  target_link_libraries(ffmpeg_graph_test PRIVATE lmflow::lmflow PkgConfig::FFMPEG)
+  add_dependencies(ffmpeg_graph_test flow_engine)
+  add_test(NAME ffmpeg_graph_test COMMAND ffmpeg_graph_test)
+  set_tests_properties(ffmpeg_graph_test PROPERTIES LABELS "ffmpeg")
+endif()

@@ -302,13 +302,14 @@ ctest --test-dir build                       # 原生测试 + CLI 冒烟测试
 cmake --install build --prefix /opt/lmflow   # → headers + lib + bin/lmflow + CMake package
 ```
 
-两个开关互相独立：
+主要构建开关如下：
 
 - `LMFLOW_BUILD_SHARED_LIBS=ON`（默认）：安装纯 core 的 `liblmflow_core.so` 和完整的 `liblmflow.so`。
 - `LMFLOW_BUILD_SHARED_LIBS=OFF`：静态目标由 `liblmflow_core.a` 与可选的 `liblmflow_kernels.a` 组成。
 - `LMFLOW_BUILD_KERNELS=ON`（默认）：`lmflow::lmflow` 包含 23 个官方 C++ kernels。
 - `LMFLOW_BUILD_KERNELS=OFF`：只构建纯 Rust 引擎，不包含捆绑的 C++ 算子。
 - `LMFLOW_BUILD_CLI=ON`：构建并安装 `bin/lmflow`；启用 kernels 时，CLI 可发现并运行捆绑的 C++ 算子。
+- `LMFLOW_BUILD_FFMPEG_KERNELS=ON`（默认：`OFF`）：构建可选的 `audio/` 与 `video/` C++ 算子。FFmpeg 5.1+ 是目标平台的外部依赖，通过 `pkg-config` 发现；启用前请安装 FFmpeg 开发包（包括 `libavdevice`）。音视频图与平台说明见 [FFmpeg 示例](lmflow/examples/ffmpeg/README.md)。
 
 消费者按边界选择：
 

@@ -1,0 +1,22 @@
+# AudioCapture -> AudioEncodeWav -> AudioFileWrite
+nodes:
+  - name: capture
+    kernel: AudioCapture
+    output_ports: [pcm]
+    options:
+      path: "${device}"
+      input_format: "${input_format}"
+      sample_rate: 48000
+      channels: 1
+      duration_ms: ${duration_ms}
+
+  - name: encode
+    kernel: AudioEncodeWav
+    input_ports: [pcm]
+    output_ports: [wav]
+
+  - name: write
+    kernel: AudioFileWrite
+    input_ports: [wav]
+    options:
+      path: "${output}"

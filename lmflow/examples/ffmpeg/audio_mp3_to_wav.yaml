@@ -1,0 +1,23 @@
+# AudioFileRead -> AudioDecodeMp3 -> AudioEncodeWav -> AudioFileWrite
+nodes:
+  - name: read
+    kernel: AudioFileRead
+    output_ports: [mp3]
+    options:
+      path: "${input}"
+
+  - name: decode
+    kernel: AudioDecodeMp3
+    input_ports: [mp3]
+    output_ports: [pcm]
+
+  - name: encode
+    kernel: AudioEncodeWav
+    input_ports: [pcm]
+    output_ports: [wav]
+
+  - name: write
+    kernel: AudioFileWrite
+    input_ports: [wav]
+    options:
+      path: "${output}"

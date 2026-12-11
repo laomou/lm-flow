@@ -3,6 +3,10 @@
 
 set(_lmflow_optimized "$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>")
 
+if(LMFLOW_BUILD_FFMPEG_KERNELS AND NOT LMFLOW_BUILD_KERNELS)
+  message(FATAL_ERROR "LMFLOW_BUILD_FFMPEG_KERNELS requires LMFLOW_BUILD_KERNELS=ON")
+endif()
+
 if(MSVC)
   set(LMFLOW_CORE_BUILD_FILENAME "lmflow.lib")
   set(LMFLOW_CORE_INSTALL_FILENAME "lmflow_core_static.lib")
@@ -126,6 +130,16 @@ if(LMFLOW_BUILD_KERNELS)
   file(GLOB _lmflow_kernel_sources CONFIGURE_DEPENDS
        "${LMFLOW_SRC}/cpp/kernels/*.cc"
        "${LMFLOW_SRC}/cpp/kernels/cv/*.cc")
+  if(LMFLOW_BUILD_FFMPEG_KERNELS)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET
+      libavformat>=59 libavcodec>=59 libavutil>=57 libavdevice>=59
+      libswresample>=4 libswscale>=5)
+    file(GLOB _lmflow_ffmpeg_sources CONFIGURE_DEPENDS
+         "${LMFLOW_SRC}/cpp/kernels/audio/*.cc"
+         "${LMFLOW_SRC}/cpp/kernels/video/*.cc")
+    list(APPEND _lmflow_kernel_sources ${_lmflow_ffmpeg_sources})
+  endif()
   add_library(lmflow_kernels_archive STATIC ${_lmflow_kernel_sources})
   set_target_properties(lmflow_kernels_archive PROPERTIES
     OUTPUT_NAME lmflow_kernels
@@ -135,7 +149,11 @@ if(LMFLOW_BUILD_KERNELS)
       "$<BUILD_INTERFACE:${LMFLOW_SRC}/include>"
       "$<INSTALL_INTERFACE:include>"
     PRIVATE
-      "${LMFLOW_ROOT}/third_party/stb")
+      "${LMFLOW_ROOT}/third_party/stb"
+      "${LMFLOW_SRC}/cpp/kernels")
+  if(LMFLOW_BUILD_FFMPEG_KERNELS)
+    target_link_libraries(lmflow_kernels_archive PUBLIC PkgConfig::FFMPEG)
+  endif()
   target_link_libraries(lmflow_kernels_archive PUBLIC lmflow_core_static)
   add_dependencies(lmflow_kernels_archive flow_engine)
 
@@ -205,6 +223,7 @@ if(LMFLOW_BUILD_CLI)
   set(_lmflow_cli_binary
       "${_lmflow_cli_profile_dir}/$<IF:${_lmflow_optimized},release,debug>/lmflow${CMAKE_EXECUTABLE_SUFFIX}")
   set(_lmflow_cli_env "CARGO_TARGET_DIR=${_lmflow_cli_target_dir}")
+  set(_lmflow_cli_ffmpeg_env)
   set(_lmflow_cli_depends)
   if(LMFLOW_BUILD_KERNELS)
     list(APPEND _lmflow_cli_env
@@ -217,12 +236,32 @@ if(LMFLOW_BUILD_CLI)
       endif()
       list(APPEND _lmflow_cli_env "LMFLOW_CXX_RUNTIME=${_lmflow_cli_cxx_runtime}")
     endif()
+    if(LMFLOW_BUILD_FFMPEG_KERNELS)
+      set(_lmflow_ffmpeg_libs "${FFMPEG_LIBRARIES}")
+      set(_lmflow_ffmpeg_search "${FFMPEG_LIBRARY_DIRS}")
+      # Pass path lists through files rather than environment values so Windows
+      # install paths such as "C:/Program Files/ffmpeg/lib/avcodec.lib" keep
+      # their spaces without breaking generated Makefiles.
+      string(REPLACE ";" "\n" _lmflow_ffmpeg_libs "${_lmflow_ffmpeg_libs}")
+      string(REPLACE ";" "\n" _lmflow_ffmpeg_search "${_lmflow_ffmpeg_search}")
+      set(_lmflow_ffmpeg_libs_file
+          "${CMAKE_CURRENT_BINARY_DIR}/lmflow_ffmpeg_libs.txt")
+      set(_lmflow_ffmpeg_search_file
+          "${CMAKE_CURRENT_BINARY_DIR}/lmflow_ffmpeg_search.txt")
+      file(GENERATE OUTPUT "${_lmflow_ffmpeg_libs_file}"
+           CONTENT "${_lmflow_ffmpeg_libs}\n")
+      file(GENERATE OUTPUT "${_lmflow_ffmpeg_search_file}"
+           CONTENT "${_lmflow_ffmpeg_search}\n")
+      list(APPEND _lmflow_cli_ffmpeg_env
+        "LMFLOW_FFMPEG_LIBS_FILE=${_lmflow_ffmpeg_libs_file}"
+        "LMFLOW_FFMPEG_SEARCH_FILE=${_lmflow_ffmpeg_search_file}")
+    endif()
     list(APPEND _lmflow_cli_depends lmflow_kernels_archive)
   endif()
 
   add_custom_target(lmflow_cli ALL
     BYPRODUCTS "${_lmflow_cli_binary}"
-    COMMAND ${CMAKE_COMMAND} -E env ${_lmflow_cli_env}
+    COMMAND ${CMAKE_COMMAND} -E env ${_lmflow_cli_env} ${_lmflow_cli_ffmpeg_env}
             ${CARGO} build "$<${_lmflow_optimized}:--release>"
             ${_lmflow_rust_target_args} --bin lmflow
     WORKING_DIRECTORY "${LMFLOW_SRC}/cli"

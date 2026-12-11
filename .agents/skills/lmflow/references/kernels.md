@@ -7,7 +7,9 @@ lmflow kernels --json
 ```
 
 A CLI-enabled distribution can include the bundled C++ kernels below. The CLI
-also registers `FileSource` and `FileSink`. Kernel names are case-sensitive.
+also registers `FileSource` and `FileSink`. Optional FFmpeg audio/video kernels
+are listed separately and require an FFmpeg-enabled build. Kernel names are
+case-sensitive.
 
 ## Kernel catalog
 
@@ -45,6 +47,32 @@ also registers `FileSource` and `FileSink`. Kernel names are case-sensitive.
 | `ResizeKernel` | Resize with required `width` and `height`; optional `interpolation: nearest`. |
 | `CropKernel` | Crop with required `width`/`height` and optional `x`/`y` (default `0`). |
 | `FlipKernel` | Flip with `axis: horizontal` (default) or `vertical`. |
+
+### Optional FFmpeg audio/video kernels
+
+Build with `LMFLOW_BUILD_FFMPEG_KERNELS=ON` after installing the target-platform
+FFmpeg development libraries. Confirm the names with `lmflow kernels --json`.
+
+| Kernel | Purpose |
+|---|---|
+| `AudioCapture` | Capture platform microphone input as interleaved `f32` PCM. |
+| `AudioFileRead` | Read an audio file into one `BYTES` packet. |
+| `AudioFileWrite` | Write encoded audio `BYTES` packets to a file. |
+| `AudioDecodeMp3` | Decode MP3 `BYTES` to interleaved `f32` PCM. |
+| `AudioEncodeMp3` | Encode PCM to MP3 `BYTES` at stream close. |
+| `AudioDecodeWav` | Decode WAV `BYTES` to interleaved `f32` PCM. |
+| `AudioEncodeWav` | Encode PCM to WAV `BYTES` at stream close. |
+| `VideoCapture` | Capture platform camera input as RGB24 `BUFFER` packets. |
+| `VideoFileRead` | Read a video file into one `BYTES` packet. |
+| `VideoFileWrite` | Write encoded video `BYTES` packets to a file. |
+| `VideoDecodeH264` | Decode H.264 `BYTES` to RGB24 `BUFFER` packets. |
+| `VideoEncodeH264` | Encode RGB24 frames to H.264 MP4 `BYTES` at stream close. |
+| `VideoDecodeH265` | Decode H.265 `BYTES` to RGB24 `BUFFER` packets. |
+| `VideoEncodeH265` | Encode RGB24 frames to H.265 MP4 `BYTES` at stream close. |
+
+See `lmflow/examples/ffmpeg/README.md` for options, packet metadata, platform
+capture defaults, and memory/cancellation limitations. Audio and video file
+paths are relative to the process working directory, not the YAML file.
 
 ## Recipes
 

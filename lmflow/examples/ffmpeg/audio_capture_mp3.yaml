@@ -1,0 +1,22 @@
+# AudioCapture -> AudioEncodeMp3 -> AudioFileWrite
+nodes:
+  - name: capture
+    kernel: AudioCapture
+    output_ports: [pcm]
+    options:
+      path: "${device}"
+      input_format: "${input_format}"
+      sample_rate: 48000
+      channels: 1
+      duration_ms: ${duration_ms}
+
+  - name: encode
+    kernel: AudioEncodeMp3
+    input_ports: [pcm]
+    output_ports: [mp3]
+
+  - name: write
+    kernel: AudioFileWrite
+    input_ports: [mp3]
+    options:
+      path: "${output}"

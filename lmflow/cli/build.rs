@@ -1,9 +1,61 @@
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+fn values_from_env(name: &str) -> Vec<String> {
+    env::var_os(name)
+        .map(|value| {
+            value
+                .to_string_lossy()
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn values_from_file(name: &str) -> Option<Vec<String>> {
+    let path = env::var_os(name)?;
+    let content = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("failed to read {name}: {error}"));
+    Some(
+        content
+            .lines()
+            .map(|line| line.trim_end_matches('\r').to_owned())
+            .filter(|line| !line.is_empty())
+            .collect(),
+    )
+}
+
+fn ffmpeg_values(env_name: &str, file_env_name: &str) -> Vec<String> {
+    values_from_file(file_env_name).unwrap_or_else(|| values_from_env(env_name))
+}
 
 fn main() {
     println!("cargo:rerun-if-env-changed=LMFLOW_KERNELS_ARCHIVE");
     println!("cargo:rerun-if-env-changed=LMFLOW_CXX_RUNTIME");
+    println!("cargo:rerun-if-env-changed=LMFLOW_FFMPEG_LIBS");
+    println!("cargo:rerun-if-env-changed=LMFLOW_FFMPEG_SEARCH");
+    println!("cargo:rerun-if-env-changed=LMFLOW_FFMPEG_LIBS_FILE");
+    println!("cargo:rerun-if-env-changed=LMFLOW_FFMPEG_SEARCH_FILE");
+    for file_env_name in ["LMFLOW_FFMPEG_SEARCH_FILE", "LMFLOW_FFMPEG_LIBS_FILE"] {
+        if let Some(path) = env::var_os(file_env_name) {
+            println!("cargo:rerun-if-changed={}", Path::new(&path).display());
+        }
+    }
+
+    for dir in ffmpeg_values("LMFLOW_FFMPEG_SEARCH", "LMFLOW_FFMPEG_SEARCH_FILE") {
+        println!("cargo:rustc-link-search=native={dir}");
+    }
+    for lib in ffmpeg_values("LMFLOW_FFMPEG_LIBS", "LMFLOW_FFMPEG_LIBS_FILE") {
+        let path = Path::new(&lib);
+        if path.components().count() > 1 || path.extension().is_some() {
+            println!("cargo:rustc-link-arg={lib}");
+        } else if let Some(name) = lib.strip_prefix("-l") {
+            println!("cargo:rustc-link-lib=dylib={name}");
+        } else {
+            println!("cargo:rustc-link-lib=dylib={lib}");
+        }
+    }
 
     let Some(archive) = env::var_os("LMFLOW_KERNELS_ARCHIVE") else {
         return;

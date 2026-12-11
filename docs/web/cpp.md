@@ -85,6 +85,9 @@ cmake --build build
 
 `LMFLOW_BUILD_KERNELS` controls the separate official C++ kernels component. It defaults to `ON`;
 set it to `OFF` for a pure-Rust native library. The core Cargo crate never compiles C++.
+`LMFLOW_BUILD_FFMPEG_KERNELS` defaults to `OFF`; enable it with
+`LMFLOW_BUILD_KERNELS=ON` to build the optional audio/video kernels against
+FFmpeg development libraries installed on the target platform.
 
 ## ABI version checking
 
@@ -1241,9 +1244,9 @@ cc.Emit(0, std::move(p).At(cc.InputTimestamp()));
 
 ## The bundled C++ kernels
 
-Available automatically when the bundled kernels component is linked. **The registered names all
-carry the `Kernel` suffix** — that is what YAML must say. DOT output displays the implementation
-language separately, so kernel names remain language-neutral.
+Available automatically when the bundled kernels component is linked. The default registered names
+carry the `Kernel` suffix; optional FFmpeg audio/video kernels use the exact names listed below.
+DOT output displays the implementation language separately, so kernel names remain language-neutral.
 
 `PassThroughKernel`, `ScaleKernel`, `SumKernel`, `SplitKernel`, `ZipKernel`, `FilterKernel`,
 `SinkKernel`, `InvertKernel`, `MuxKernel`, `RangeSourceKernel`, `CastKernel`, `AffineKernel`,
@@ -1359,6 +1362,33 @@ nodes:
 The codec backend is vendored `stb_image`/`stb_image_write`. It keeps bundled builds portable
 without requiring system libpng or libjpeg packages; applications that need a faster or more
 complete codec can replace the isolated implementation in `lmflow/cpp/kernels/cv/image_io.cc`.
+
+### Optional FFmpeg audio/video kernels
+
+These fourteen C++ kernels are compiled only when `LMFLOW_BUILD_FFMPEG_KERNELS=ON`. FFmpeg 5.1+
+is an external system dependency, not vendored source. The CLI statically links the kernel archive and
+therefore needs the corresponding FFmpeg shared libraries at runtime.
+
+| Kernel | Input → output |
+| --- | --- |
+| `AudioCapture` | source → interleaved `F32` PCM `BUFFER` |
+| `AudioFileRead` | source → encoded audio `BYTES` |
+| `AudioFileWrite` | encoded audio `BYTES` → forwarded `BYTES` |
+| `AudioDecodeMp3` | MP3 `BYTES` → interleaved `F32` PCM `BUFFER` |
+| `AudioEncodeMp3` | PCM `BUFFER` → MP3 `BYTES` at stream close |
+| `AudioDecodeWav` | WAV `BYTES` → interleaved `F32` PCM `BUFFER` |
+| `AudioEncodeWav` | PCM `BUFFER` → WAV `BYTES` at stream close |
+| `VideoCapture` | source → RGB24 `BUFFER` |
+| `VideoFileRead` | source → encoded video `BYTES` |
+| `VideoFileWrite` | encoded video `BYTES` → forwarded `BYTES` |
+| `VideoDecodeH264` | H.264 `BYTES` → RGB24 `BUFFER` |
+| `VideoEncodeH264` | RGB24 `BUFFER` → H.264 MP4 `BYTES` at stream close |
+| `VideoDecodeH265` | H.265 `BYTES` → RGB24 `BUFFER` |
+| `VideoEncodeH265` | RGB24 `BUFFER` → H.265 MP4 `BYTES` at stream close |
+
+See [`lmflow/examples/ffmpeg/`](https://github.com/laomou/lmflow/tree/main/lmflow/examples/ffmpeg)
+for graph examples, options, packet metadata, platform capture defaults, and the current
+whole-stream memory and cooperative-cancellation limitations.
 
 ## Mobile embedding
 
