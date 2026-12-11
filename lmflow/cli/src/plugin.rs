@@ -98,7 +98,9 @@ fn plugin_directories() -> Vec<PathBuf> {
         }
     }
     if let Some(value) = std::env::var_os("LMFLOW_KERNEL_PATH") {
-        directories.extend(std::env::split_paths(&value));
+        // Empty PATH components otherwise resolve to the current directory.
+        directories
+            .extend(std::env::split_paths(&value).filter(|path| !path.as_os_str().is_empty()));
     }
     directories
 }

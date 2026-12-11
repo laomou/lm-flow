@@ -171,21 +171,29 @@ if(NOT _result EQUAL 0)
   message(FATAL_ERROR "deduplicated discovery failed: ${_out}${_err}")
 endif()
 
-# Never scan the current working directory implicitly.
-unset(ENV{LMFLOW_KERNEL_PATH})
-execute_process(
-  COMMAND "${_cwd_bin}/${_cli_name}" kernels --json
-  WORKING_DIRECTORY "${_plugin_dir}"
-  RESULT_VARIABLE _result
-  OUTPUT_VARIABLE _out
-  ERROR_VARIABLE _err)
-if(NOT _result EQUAL 0)
-  message(FATAL_ERROR "clean CWD invocation failed: ${_out}${_err}")
+# Never scan the current working directory implicitly, including through
+# empty LMFLOW_KERNEL_PATH entries (the whole value or a trailing separator).
+if(WIN32)
+  set(_path_separator ";")
+else()
+  set(_path_separator ":")
 endif()
-string(FIND "${_out}" "PluginScale" _position)
-if(NOT _position EQUAL -1)
-  message(FATAL_ERROR "CWD was searched for plugins: ${_out}")
-endif()
+foreach(_empty_path "" "${_work}${_path_separator}")
+  set(ENV{LMFLOW_KERNEL_PATH} "${_empty_path}")
+  execute_process(
+    COMMAND "${_cwd_bin}/${_cli_name}" kernels --json
+    WORKING_DIRECTORY "${_plugin_dir}"
+    RESULT_VARIABLE _result
+    OUTPUT_VARIABLE _out
+    ERROR_VARIABLE _err)
+  if(NOT _result EQUAL 0)
+    message(FATAL_ERROR "clean CWD invocation failed: ${_out}${_err}")
+  endif()
+  string(FIND "${_out}" "PluginScale" _position)
+  if(NOT _position EQUAL -1)
+    message(FATAL_ERROR "CWD was searched for plugins: ${_out}")
+  endif()
+endforeach()
 
 _expect_failure("${_failure_bin}/${_cli_name}" "${_mismatch_dir}"
                 "ABI version 2, expected 1" "${_work}")
