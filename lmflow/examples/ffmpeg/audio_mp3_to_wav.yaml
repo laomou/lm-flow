@@ -1,0 +1,25 @@
+# AudioFileRead -> AudioDecode{format: mp3} -> AudioEncode{format: wav} -> AudioFileWrite
+nodes:
+  - name: read
+    kernel: AudioFileRead
+    output_ports: [mp3]
+    options:
+      path: "${input}"
+
+  - name: decode
+    kernel: AudioDecode
+    input_ports: [mp3]
+    output_ports: [pcm]
+    options: { format: mp3 }
+
+  - name: encode
+    kernel: AudioEncode
+    input_ports: [pcm]
+    output_ports: [wav]
+    options: { format: wav }
+
+  - name: write
+    kernel: AudioFileWrite
+    input_ports: [wav]
+    options:
+      path: "${output}"

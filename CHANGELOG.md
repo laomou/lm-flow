@@ -8,6 +8,18 @@ Three artifacts ship from one version number: the `lmflow` crate on crates.io, t
 `pylmflow` wheel on PyPI (imported as `lmflow`), and the per-platform native SDK attached
 to each GitHub Release.
 
+## [Unreleased]
+
+### Added
+
+- **Optional FFmpeg audio/video kernels.** Twelve C++ kernels cover capture, file input/output,
+  and MP3/WAV/H.264/H.265 encoding/decoding. `AudioEncode` and `AudioDecode` select the audio
+  format with the `format` option (`mp3` or `wav`). Enable `LMFLOW_BUILD_FFMPEG_KERNELS=ON` and install
+  the target-platform FFmpeg development libraries; FFmpeg is not vendored or downloaded. Examples
+  live in `lmflow/examples/ffmpeg/`. CI builds and tests the FFmpeg configuration, and desktop
+  releases add `linux-x86_64-ffmpeg` and `macos-arm64-ffmpeg` SDK variants; FFmpeg remains
+  an external runtime shared-library dependency.
+
 ## [0.4.0] — 2026-12-10
 
 ### Changed

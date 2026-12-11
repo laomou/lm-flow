@@ -1,0 +1,21 @@
+# VideoCapture -> VideoEncodeH264 -> VideoFileWrite
+nodes:
+  - name: capture
+    kernel: VideoCapture
+    output_ports: [rgb]
+    options:
+      path: "${device}"
+      input_format: "${input_format}"
+      duration_ms: ${duration_ms}
+      max_frames: ${max_frames}
+
+  - name: encode
+    kernel: VideoEncodeH264
+    input_ports: [rgb]
+    output_ports: [h264]
+
+  - name: write
+    kernel: VideoFileWrite
+    input_ports: [h264]
+    options:
+      path: "${output}"

@@ -66,8 +66,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with: { components: 'rustfmt, clippy' }
+      - uses: ./.github/actions/rust-cache
       - name: 安装 Graphviz(DOT/SVG 回归)
-        run: sudo apt-get update && sudo apt-get install -y graphviz
+        uses: ./.github/actions/cache-apt-pkgs
+        with: { packages: graphviz, key: graphviz }
       - run: cargo fmt --all -- --check
       # 默认构建 = **纯 Rust 引擎**(不编任何 C++)。这就是 `cargo add lmflow` 拿到的东西,
       # 所以它是第一等公民、先跑。跑得到的测试:单元测试 + abi_layout + rust_kernel(纯 Rust 算子)。
@@ -123,6 +125,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust-cache
       - run: cmake -S .. -B /tmp/lmflow-external -DCMAKE_BUILD_TYPE=Release -DLMFLOW_BUILD_SHARED_LIBS=OFF
         working-directory: lmflow
       - run: cmake --build /tmp/lmflow-external --target flow_engine lmflow_kernels_archive
@@ -154,6 +157,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust-cache
       - name: configure + build + ctest
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release \
@@ -195,7 +199,8 @@ jobs:
           cmake -B build-core-only -DCMAKE_BUILD_TYPE=Release \
             -DLMFLOW_BUILD_SHARED_LIBS=ON -DLMFLOW_BUILD_KERNELS=OFF
           cmake --build build-core-only -j
-      - run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - uses: ./.github/actions/cache-apt-pkgs
+        with: { packages: ninja-build, key: ninja }
       - name: 多配置生成器下 cargo profile 必须跟随 --config
         # 守一个**静默**的坑:`CMAKE_BUILD_TYPE` 只对单配置生成器有意义,而多配置生成器
         # (Ninja Multi-Config / Visual Studio)的配置是**构建期**由 `--config` 定的。
@@ -228,6 +233,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
         with: { components: rust-src }
+      - uses: ./.github/actions/rust-cache
+        with: { cache-targets: "false" }
       - name: TSan 纯 Rust core
         run: RUSTFLAGS="-Zsanitizer=thread" timeout 1200 cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu --lib --tests
 
@@ -241,6 +248,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
         with: { components: 'rust-src, miri' }
+      - uses: ./.github/actions/rust-cache
+        with: { cache-targets: "false" }
       - name: ASan core
         run: RUSTFLAGS="-Zsanitizer=address" cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu --lib --tests
         continue-on-error: true
@@ -267,8 +276,12 @@ jobs:
       - uses: actions/checkout@v7
         with: { submodules: recursive }   # third_party/pybind11
       - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust-cache
       - uses: actions/setup-python@v7
-        with: { python-version: '${{ matrix.python-version }}' }
+        with:
+          python-version: '${{ matrix.python-version }}'
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - name: pip install(scikit-build-core → CMake → 引擎 + pybind11 扩展)
         run: python -m pip install -v .
       - name: Python 测试套件
@@ -291,8 +304,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: 'rustfmt, clippy'
+      - uses: ./.github/actions/rust-cache
       - uses: actions/setup-python@v7
-        with: { python-version: '3.11' }
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
       - name: 纯 Rust core
         working-directory: lmflow/core
@@ -394,6 +411,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: aarch64-linux-android }
+      - uses: ./.github/actions/rust-cache
+        with: { cache-targets: "false" }
       - name: 交叉编译到 Android(用预装 NDK 编 C++ 算子)
         run: |
           TOOL="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -446,6 +465,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: aarch64-apple-ios }
+      - uses: ./.github/actions/rust-cache
       # 原生 macOS:既验证 macOS 分支(QoS 优先级)能编,又让引擎真的在 macOS 上跑一遍
       - name: macOS 原生 core 测试
         run: cargo test --manifest-path core/Cargo.toml
@@ -470,7 +490,9 @@ jobs:
       - uses: actions/checkout@v7
         with: { submodules: recursive }   # 下面 python 部分要编 pybind11 扩展
       - uses: dtolnay/rust-toolchain@stable
-      - run: sudo apt-get update && sudo apt-get install -y libopencv-dev
+      - uses: ./.github/actions/rust-cache
+      - uses: ./.github/actions/cache-apt-pkgs
+        with: { packages: libopencv-dev, key: opencv }
       - name: 构建并测试 OpenCV adapter
         run: |
           cmake -S . -B build-opencv -DCMAKE_BUILD_TYPE=Release \
@@ -488,11 +510,49 @@ jobs:
       # 直接证明「Python numpy 图 → C++ OpenCV 算子 → 读回」是同一块内存:开 LMFLOW_WITH_CV_TEST
       # 把 CvInvertTest 编进扩展(仅测试构建链 OpenCV;生产扩展仍零 CV),再从 Python 调用。
       - uses: actions/setup-python@v7
-        with: { python-version: '3.11' }
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - name: PY numpy → C++ CV 算子(CvInvertTest)端到端
         run: |
           python -m pip install -v . --config-settings=cmake.define.LMFLOW_WITH_CV_TEST=ON
           python lmflow/python/tests/test_cv_kernel.py -v
+
+  # ================================ integration (FFmpeg) ================================
+
+  # FFmpeg 是可选组件:默认构建必须保持零依赖,但打开开关后要真实编译、测试,
+  # 并确认安装出的 CLI 能发现全部 audio/video 算子。
+  ffmpeg:
+    name: integration · ffmpeg audio/video
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust-cache
+      - name: 安装 FFmpeg 开发库
+        uses: ./.github/actions/cache-apt-pkgs
+        with:
+          packages: pkg-config libavformat-dev libavcodec-dev libavutil-dev libavdevice-dev libswresample-dev libswscale-dev
+          key: ffmpeg
+      - name: 构建并测试 FFmpeg 算子
+        run: |
+          cmake -S . -B build-ffmpeg -DCMAKE_BUILD_TYPE=Release \
+            -DLMFLOW_BUILD_SHARED_LIBS=OFF -DLMFLOW_BUILD_KERNELS=ON \
+            -DLMFLOW_BUILD_FFMPEG_KERNELS=ON -DLMFLOW_BUILD_TESTS=ON \
+            -DLMFLOW_BUILD_CLI=ON
+          cmake --build build-ffmpeg --parallel
+          ctest --test-dir build-ffmpeg --output-on-failure
+      - name: 安装后的 CLI 暴露全部 FFmpeg 算子
+        run: |
+          cmake --install build-ffmpeg --prefix /tmp/lmflow-ffmpeg-sdk
+          /tmp/lmflow-ffmpeg-sdk/bin/lmflow kernels --json > /tmp/lmflow-ffmpeg-kernels.json
+          for kernel in AudioCapture AudioFileRead AudioFileWrite AudioDecode AudioEncode \
+            VideoCapture VideoFileRead VideoFileWrite VideoDecodeH264 VideoEncodeH264 \
+            VideoDecodeH265 VideoEncodeH265; do
+            jq -e --arg kernel "$kernel" 'any(.kernels[]; .name == $kernel)' \
+              /tmp/lmflow-ffmpeg-kernels.json > /dev/null
+          done
 
   # ================================ integration (OpenCL) ================================
 
@@ -507,9 +567,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y opencl-headers ocl-icd-opencl-dev pocl-opencl-icd
+      - uses: ./.github/actions/rust-cache
+      - uses: ./.github/actions/cache-apt-pkgs
+        with: { packages: opencl-headers ocl-icd-opencl-dev pocl-opencl-icd, key: opencl }
       - name: 构建并测试 OpenCL adapter
         run: |
           cmake -S . -B build-opencl -DCMAKE_BUILD_TYPE=Release \
@@ -541,9 +601,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers
+      - uses: ./.github/actions/rust-cache
+      - uses: ./.github/actions/cache-apt-pkgs
+        with: { packages: libvulkan-dev mesa-vulkan-drivers, key: vulkan }
       - name: 构建并测试 Vulkan adapter
         run: |
           cmake -S . -B build-vulkan -DCMAKE_BUILD_TYPE=Release \

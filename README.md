@@ -270,6 +270,8 @@ lmflow-v0.4.0-linux-x86_64/
 └── lib/       liblmflow_core.a · liblmflow_kernels.a · liblmflow.so
 ```
 
+Desktop FFmpeg variants are published as `lmflow-<version>-linux-x86_64-ffmpeg.tar.gz` and `lmflow-<version>-macos-arm64-ffmpeg.tar.gz`. They include all 12 audio/video kernels but do not bundle FFmpeg; the target machine still needs the FFmpeg 5.1+ shared libraries (for example, `sudo apt install ffmpeg` on Debian/Ubuntu or `brew install ffmpeg` on macOS).
+
 iOS and Android archives contain the SDK libraries but do not ship the desktop CLI.
 
 ```cmake
@@ -310,13 +312,14 @@ ctest --test-dir build                       # native tests + CLI smoke test
 cmake --install build --prefix /opt/lmflow   # → headers + lib + bin/lmflow + CMake package
 ```
 
-The switches are independent:
+The main build switches are:
 
 - `LMFLOW_BUILD_SHARED_LIBS=ON` (default): install `liblmflow_core.so` and the complete `liblmflow.so`.
 - `LMFLOW_BUILD_SHARED_LIBS=OFF`: expose static CMake targets backed by `liblmflow_core.a` and, when enabled, `liblmflow_kernels.a`.
 - `LMFLOW_BUILD_KERNELS=ON` (default): include the 23 bundled C++ kernels in `lmflow::lmflow`.
 - `LMFLOW_BUILD_KERNELS=OFF`: build a pure Rust engine only, without bundled C++ kernels.
 - `LMFLOW_BUILD_CLI=ON`: build and install `bin/lmflow`; with kernels enabled, the CLI discovers and runs the bundled C++ kernels.
+- `LMFLOW_BUILD_FFMPEG_KERNELS=ON` (default: `OFF`): build the optional `audio/` and `video/` C++ kernels. FFmpeg 5.1+ is an external target-platform dependency discovered with `pkg-config`; install the FFmpeg development packages (including `libavdevice`) before enabling this option. See [the FFmpeg examples](lmflow/examples/ffmpeg/README.md) for audio/video graphs and platform notes.
 
 Consumers choose the desired boundary:
 

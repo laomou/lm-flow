@@ -1,0 +1,23 @@
+# VideoFileRead -> VideoDecodeH264 -> VideoEncodeH265 -> VideoFileWrite
+nodes:
+  - name: read
+    kernel: VideoFileRead
+    output_ports: [h264]
+    options:
+      path: "${input}"
+
+  - name: decode
+    kernel: VideoDecodeH264
+    input_ports: [h264]
+    output_ports: [rgb]
+
+  - name: encode
+    kernel: VideoEncodeH265
+    input_ports: [rgb]
+    output_ports: [h265]
+
+  - name: write
+    kernel: VideoFileWrite
+    input_ports: [h265]
+    options:
+      path: "${output}"

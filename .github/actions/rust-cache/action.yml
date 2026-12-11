@@ -1,0 +1,20 @@
+name: Cache Rust build
+description: Cache Cargo dependencies and LMFlow Rust build artifacts
+
+inputs:
+  workspaces:
+    description: Cargo workspaces mapped to their target directories
+    default: |
+      lmflow/core -> target
+      lmflow/cli -> target
+  cache-targets:
+    description: Whether to cache target directories in addition to Cargo downloads
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: ${{ inputs.workspaces }}
+        cache-targets: ${{ inputs.cache-targets }}

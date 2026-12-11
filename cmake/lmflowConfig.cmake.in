@@ -26,6 +26,14 @@ if(@LMFLOW_BUILD_KERNELS@ AND NOT TARGET lmflow::kernels)
     IMPORTED_LOCATION "${PACKAGE_PREFIX_DIR}/lib/@CMAKE_STATIC_LIBRARY_PREFIX@lmflow_kernels@CMAKE_STATIC_LIBRARY_SUFFIX@"
     INTERFACE_INCLUDE_DIRECTORIES "${PACKAGE_PREFIX_DIR}/include")
   target_link_libraries(lmflow::kernels_archive INTERFACE lmflow::core_static)
+  if(@LMFLOW_BUILD_FFMPEG_KERNELS@)
+    find_dependency(PkgConfig REQUIRED)
+    pkg_check_modules(LMFLOW_FFMPEG REQUIRED IMPORTED_TARGET
+      libavformat>=59 libavcodec>=59 libavutil>=57 libavdevice>=59
+      libswresample>=4 libswscale>=5)
+    target_link_libraries(lmflow::kernels_archive INTERFACE
+      PkgConfig::LMFLOW_FFMPEG)
+  endif()
 
   add_library(lmflow::kernels INTERFACE IMPORTED)
   if(MSVC)
