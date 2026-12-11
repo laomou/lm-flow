@@ -41,4 +41,6 @@ class VideoFileReadKernel : public lmflow::Kernel {
 };
 }  // namespace
 
-LMFLOW_REGISTER_KERNEL_AS(VideoFileReadKernel, "VideoFileRead")
+namespace {
+lmflow::KernelRegistration<VideoFileReadKernel> g_register_VideoFileReadKernel("VideoFileRead");
+}  // namespace

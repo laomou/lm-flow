@@ -88,6 +88,7 @@ if(LMFLOW_BUILD_CLI)
   add_test(NAME lmflow_cli_smoke
       COMMAND "${CMAKE_COMMAND}"
               "-DCLI=${_lmflow_cli_binary}"
+              "-DPLUGIN_MODE=${LMFLOW_BUILD_KERNEL_PLUGINS}"
               "-DEXAMPLE_DIR=${CMAKE_CURRENT_BINARY_DIR}/cli_example"
               -P "${CMAKE_CURRENT_SOURCE_DIR}/cli_smoke.cmake")
   set_tests_properties(lmflow_cli_smoke PROPERTIES LABELS "cli")
@@ -206,6 +207,11 @@ if(LMFLOW_BUILD_FFMPEG_KERNELS OR LMFLOW_BUILD_FFMPEG_PLUGINS)
               "${_ffmpeg_fixture_dir}/input.wav")
     set_tests_properties(ffmpeg_plugin_fixture PROPERTIES
       LABELS "ffmpeg;plugins" FIXTURES_SETUP ffmpeg_plugin_media)
+    add_test(NAME ffmpeg_plugin_video_fixture
+      COMMAND ffmpeg_graph_test --fixture-h264
+              "${_ffmpeg_fixture_dir}/input-h264.mp4")
+    set_tests_properties(ffmpeg_plugin_video_fixture PROPERTIES
+      LABELS "ffmpeg;plugins" FIXTURES_SETUP ffmpeg_plugin_media)
     add_test(NAME ffmpeg_plugin_cli
       COMMAND "${CMAKE_COMMAND}"
               "-DCLI=${_lmflow_cli_binary}"
@@ -213,6 +219,7 @@ if(LMFLOW_BUILD_FFMPEG_KERNELS OR LMFLOW_BUILD_FFMPEG_PLUGINS)
               "-DAUDIO_PLUGIN=$<TARGET_FILE:lmflow_audio_plugin>"
               "-DVIDEO_PLUGIN=$<TARGET_FILE:lmflow_video_plugin>"
               "-DWAV=${_ffmpeg_fixture_dir}/input.wav"
+              "-DH264=${_ffmpeg_fixture_dir}/input-h264.mp4"
               "-DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/ffmpeg_plugin_cli"
               -P "${CMAKE_CURRENT_SOURCE_DIR}/ffmpeg_plugin_cli_test.cmake")
     set_tests_properties(ffmpeg_plugin_cli PROPERTIES

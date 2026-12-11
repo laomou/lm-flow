@@ -2,7 +2,7 @@
 #include <cstring>
 #include <limits>
 
-#include "lmflow/flow.hpp"
+#include "kernel_api.hpp"
 
 #include "buffer_util.hpp"
 namespace {
@@ -64,4 +64,6 @@ class ReduceKernel : public lmflow::Kernel {
 };
 }  // namespace
 
-LMFLOW_REGISTER_KERNEL(ReduceKernel)
+namespace {
+lmflow::KernelRegistration<ReduceKernel> g_register_ReduceKernel("ReduceKernel");
+}  // namespace

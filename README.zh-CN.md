@@ -237,13 +237,15 @@ YAML 文件，并且发生在相对 `options.path` 解析之前。
 它们的 `options.path` 相对于任务 YAML 文件解析。JSON 模式下 stdout 只输出 JSON；引擎和算子日志
 统一写 stderr。YAML 错误、未知算子、非法图和运行错误都会给出清晰诊断并非零退出。
 
-需要让 CLI 包含捆绑的 C++ 算子时，在根 CMake 构建中启用 `LMFLOW_BUILD_CLI`。完整的
-Source → transform → Sink 示例见 [`lmflow/examples/cli`](lmflow/examples/cli)：
+需要让 CLI 包含捆绑的 C++ 算子时，在根 CMake 构建中启用 `LMFLOW_BUILD_CLI`。它会默认将
+`LMFLOW_BUILD_KERNEL_PLUGINS` 设为 `ON`：CLI 只内置 `FileSource`/`FileSink`，全部 23 个
+基础/图像 C++ 算子从可执行文件旁的 `kernels/` 加载。完整的 Source → transform → Sink
+示例见 [`lmflow/examples/cli`](lmflow/examples/cli)：
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release \
   -DLMFLOW_BUILD_CLI=ON -DLMFLOW_BUILD_TESTS=OFF
-cmake --build build --target lmflow_cli
+cmake --build build
 ./lmflow/cli/target/release/lmflow \
   run lmflow/examples/cli/task.yaml --json
 ```
@@ -258,11 +260,12 @@ C/C++ 或移动端宿主不走 pip —— 直接用**头文件 + 库**。每个 
 ```text
 lmflow-v0.4.0-linux-x86_64/
 ├── bin/lmflow          可执行 CLI（桌面归档）
+├── bin/kernels/       liblmflow_cpp_plugin + 可选音视频插件
 ├── include/lmflow/   flow.h · flow.hpp · flow_platform_log.hpp
 └── lib/       liblmflow_core.a · liblmflow_kernels.a · liblmflow.so
 ```
 
-桌面 FFmpeg 变体发布为 `lmflow-<版本>-linux-x86_64-ffmpeg.tar.gz` 和 `lmflow-<版本>-macos-arm64-ffmpeg.tar.gz`，其中 `bin/lmflow` 不依赖 FFmpeg，全部 12 个音视频算子作为插件安装在 `bin/kernels/`；复制或移动归档时请保留可执行文件旁的该目录。归档不捆绑 FFmpeg；目标机器仍需安装 FFmpeg 5.1+ 动态库（例如 Debian/Ubuntu 执行 `sudo apt install ffmpeg`，macOS 执行 `brew install ffmpeg`）。
+桌面归档从 `bin/kernels/liblmflow_cpp_plugin` 加载全部 23 个基础/图像 C++ 算子，`bin/lmflow` 只内置两个 Rust 文件适配器。FFmpeg 变体发布为 `lmflow-<版本>-linux-x86_64-ffmpeg.tar.gz` 和 `lmflow-<版本>-macos-arm64-ffmpeg.tar.gz`，额外在 `bin/kernels/` 安装全部 10 个音视频插件，同时保持 `bin/lmflow` 不依赖 FFmpeg。复制或移动归档时请保留可执行文件旁的该目录。归档不捆绑 FFmpeg；目标机器仍需安装 FFmpeg 5.1+ 动态库（例如 Debian/Ubuntu 执行 `sudo apt install ffmpeg`，macOS 执行 `brew install ffmpeg`）。
 
 iOS 和 Android 归档只包含 SDK 库，不附带桌面 CLI。
 
@@ -310,9 +313,10 @@ cmake --install build --prefix /opt/lmflow   # → headers + lib + bin/lmflow + 
 - `LMFLOW_BUILD_SHARED_LIBS=OFF`：静态目标由 `liblmflow_core.a` 与可选的 `liblmflow_kernels.a` 组成。
 - `LMFLOW_BUILD_KERNELS=ON`（默认）：`lmflow::lmflow` 包含 23 个官方 C++ kernels。
 - `LMFLOW_BUILD_KERNELS=OFF`：只构建纯 Rust 引擎，不包含捆绑的 C++ 算子。
-- `LMFLOW_BUILD_CLI=ON`：构建并安装 `bin/lmflow`；启用 kernels 时，CLI 可发现并运行捆绑的 C++ 算子。
-- `LMFLOW_BUILD_FFMPEG_KERNELS=ON`（默认：`OFF`）：将可选的 `audio/` 与 `video/` C++ 算子静态构建进内置算子归档库。
-- `LMFLOW_BUILD_FFMPEG_PLUGINS=ON`（默认：`OFF`）：将这些算子构建为 `bin/kernels/` 下的音视频插件，使 CLI 本身不依赖 FFmpeg。要求 `LMFLOW_BUILD_KERNELS=ON` 和 `LMFLOW_BUILD_CLI=ON`，且不能与 `LMFLOW_BUILD_FFMPEG_KERNELS` 同时启用。
+- `LMFLOW_BUILD_CLI=ON`：构建并安装 `bin/lmflow`，内置 Rust `FileSource`/`FileSink`。
+- `LMFLOW_BUILD_KERNEL_PLUGINS=ON`（默认：同时启用 `LMFLOW_BUILD_CLI` 和 `LMFLOW_BUILD_KERNELS` 时为 `ON`）：将全部 23 个基础/图像 C++ 算子构建为 `bin/kernels/liblmflow_cpp_plugin`，CLI 不再链接静态算子归档。设为 `OFF` 可恢复旧的静态链接 CLI；静态归档仍供 SDK 和 Python 消费者使用。
+- `LMFLOW_BUILD_FFMPEG_KERNELS=ON`（默认：`OFF`）：将可选的 `audio/` 与 `video/` C++ 算子静态构建进 SDK 算子归档。要求 `LMFLOW_BUILD_KERNEL_PLUGINS=OFF`。
+- `LMFLOW_BUILD_FFMPEG_PLUGINS=ON`（默认：`OFF`）：将这些算子构建为 `bin/kernels/` 下的音视频插件，使 CLI 本身不依赖 FFmpeg。要求 `LMFLOW_BUILD_KERNEL_PLUGINS=ON`，且不能与 `LMFLOW_BUILD_FFMPEG_KERNELS` 同时启用。
 
 FFmpeg 5.1+ 是目标平台的外部依赖，通过 `pkg-config` 发现；启用任一选项前请安装 FFmpeg 开发包（包括 `libavdevice`）。插件打包方式、音视频图与平台说明见 [FFmpeg 示例](lmflow/examples/ffmpeg/README.md)。
 

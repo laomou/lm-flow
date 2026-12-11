@@ -5,7 +5,7 @@
 
 #include "image_buffer.hpp"
 #include "image_io.hpp"
-#include "lmflow/flow.hpp"
+#include "../kernel_api.hpp"
 
 namespace {
 class ImwriteKernel : public lmflow::Kernel {
@@ -67,4 +67,6 @@ private:
 };
 } // namespace
 
-LMFLOW_REGISTER_KERNEL(ImwriteKernel)
+namespace {
+lmflow::KernelRegistration<ImwriteKernel> g_register_ImwriteKernel("ImwriteKernel");
+}  // namespace

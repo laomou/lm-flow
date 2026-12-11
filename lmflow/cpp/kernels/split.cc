@@ -1,5 +1,5 @@
 // split.cc —— 扇出:1 进 N 出,把同一输入 Forward 到每个输出口(共享同一 payload)。
-#include "lmflow/flow.hpp"
+#include "kernel_api.hpp"
 
 namespace {
 class SplitKernel : public lmflow::Kernel {
@@ -15,4 +15,6 @@ class SplitKernel : public lmflow::Kernel {
 };
 }  // namespace
 
-LMFLOW_REGISTER_KERNEL(SplitKernel)
+namespace {
+lmflow::KernelRegistration<SplitKernel> g_register_SplitKernel("SplitKernel");
+}  // namespace

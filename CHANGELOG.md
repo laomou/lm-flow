@@ -10,15 +10,24 @@ to each GitHub Release.
 
 ## [Unreleased]
 
+### Changed
+
+- **CLI C++ kernels now load as plugins by default.** `LMFLOW_BUILD_CLI=ON` with
+  `LMFLOW_BUILD_KERNELS=ON` defaults `LMFLOW_BUILD_KERNEL_PLUGINS=ON`: all 23 bundled base/image C++ kernels move into
+  `bin/kernels/liblmflow_cpp_plugin`, while Rust `FileSource`/`FileSink` remain built in.
+  Set `LMFLOW_BUILD_KERNEL_PLUGINS=OFF` for the legacy statically linked CLI. The SDK
+  kernel archive and Python static-registration behavior are unchanged.
+
 ### Added
 
-- **Optional FFmpeg audio/video kernels.** Twelve C++ kernels cover capture, file input/output,
-  and MP3/WAV/H.264/H.265 encoding/decoding. `AudioEncode` and `AudioDecode` select the audio
-  format with the `format` option (`mp3` or `wav`). Enable `LMFLOW_BUILD_FFMPEG_KERNELS=ON` and install
-  the target-platform FFmpeg development libraries; FFmpeg is not vendored or downloaded. Examples
+- **Optional FFmpeg audio/video kernels.** Ten C++ kernels cover capture, file input/output,
+  and MP3/WAV/H.264/H.265 encoding/decoding. `AudioEncode`/`AudioDecode` select `mp3` or `wav`,
+  and `VideoEncode`/`VideoDecode` select `h264` or `h265`, through the required `format` option.
+  Enable `LMFLOW_BUILD_FFMPEG_KERNELS=ON` with
+  `LMFLOW_BUILD_KERNEL_PLUGINS=OFF` and install the target-platform FFmpeg development libraries; FFmpeg is not vendored or downloaded. Examples
   live in `lmflow/examples/ffmpeg/`. CI builds and tests the FFmpeg configuration, and desktop
   releases add `linux-x86_64-ffmpeg` and `macos-arm64-ffmpeg` SDK variants. The new
-  `LMFLOW_BUILD_FFMPEG_PLUGINS=ON` mode packages the 12 media operators under
+  `LMFLOW_BUILD_FFMPEG_PLUGINS=ON` mode packages the 10 media operators under
   `bin/kernels/` and keeps the CLI FFmpeg-free; the release variants use this plugin layout. FFmpeg remains
   an external runtime shared-library dependency.
 

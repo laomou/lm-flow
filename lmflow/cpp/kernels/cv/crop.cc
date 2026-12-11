@@ -5,7 +5,7 @@
 
 #include "image_buffer.hpp"
 #include "image_geometry.hpp"
-#include "lmflow/flow.hpp"
+#include "../kernel_api.hpp"
 
 namespace {
 class CropKernel : public lmflow::Kernel {
@@ -75,4 +75,6 @@ private:
 };
 } // namespace
 
-LMFLOW_REGISTER_KERNEL(CropKernel)
+namespace {
+lmflow::KernelRegistration<CropKernel> g_register_CropKernel("CropKernel");
+}  // namespace

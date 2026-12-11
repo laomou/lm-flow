@@ -4,7 +4,7 @@
 
 #include "image_buffer.hpp"
 #include "image_io.hpp"
-#include "lmflow/flow.hpp"
+#include "../kernel_api.hpp"
 
 namespace {
 class ImencodeKernel : public lmflow::Kernel {
@@ -69,4 +69,6 @@ private:
 };
 } // namespace
 
-LMFLOW_REGISTER_KERNEL(ImencodeKernel)
+namespace {
+lmflow::KernelRegistration<ImencodeKernel> g_register_ImencodeKernel("ImencodeKernel");
+}  // namespace

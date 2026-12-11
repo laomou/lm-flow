@@ -5,7 +5,7 @@
 
 #include "image_buffer.hpp"
 #include "image_geometry.hpp"
-#include "lmflow/flow.hpp"
+#include "../kernel_api.hpp"
 
 namespace {
 class FlipKernel : public lmflow::Kernel {
@@ -59,4 +59,6 @@ private:
 };
 } // namespace
 
-LMFLOW_REGISTER_KERNEL(FlipKernel)
+namespace {
+lmflow::KernelRegistration<FlipKernel> g_register_FlipKernel("FlipKernel");
+}  // namespace

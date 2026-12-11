@@ -5,7 +5,7 @@
 
 #include "image_buffer.hpp"
 #include "image_io.hpp"
-#include "lmflow/flow.hpp"
+#include "../kernel_api.hpp"
 
 namespace {
 class ImdecodeKernel : public lmflow::Kernel {
@@ -54,4 +54,6 @@ private:
 };
 } // namespace
 
-LMFLOW_REGISTER_KERNEL(ImdecodeKernel)
+namespace {
+lmflow::KernelRegistration<ImdecodeKernel> g_register_ImdecodeKernel("ImdecodeKernel");
+}  // namespace

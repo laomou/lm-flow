@@ -1,5 +1,5 @@
 // sum.cc —— 有状态累加:跨包保持 total,Close 时在流尾单包位置吐出总和。
-#include "lmflow/flow.hpp"
+#include "kernel_api.hpp"
 
 #include "integer_util.hpp"
 
@@ -33,4 +33,6 @@ class SumKernel : public lmflow::Kernel {
 };
 }  // namespace
 
-LMFLOW_REGISTER_KERNEL(SumKernel)
+namespace {
+lmflow::KernelRegistration<SumKernel> g_register_SumKernel("SumKernel");
+}  // namespace

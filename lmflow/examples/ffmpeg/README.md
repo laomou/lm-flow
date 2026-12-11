@@ -13,12 +13,14 @@ sudo apt install ffmpeg libavformat-dev libavcodec-dev libavdevice-dev \
   libswresample-dev libswscale-dev pkg-config
 cmake -B build -DCMAKE_BUILD_TYPE=Release \
   -DLMFLOW_BUILD_KERNELS=ON -DLMFLOW_BUILD_FFMPEG_KERNELS=ON \
-  -DLMFLOW_BUILD_CLI=ON
+  -DLMFLOW_BUILD_KERNEL_PLUGINS=OFF -DLMFLOW_BUILD_CLI=ON
 cmake --build build
 ```
 
 The default `LMFLOW_BUILD_FFMPEG_KERNELS=OFF` and
-`LMFLOW_BUILD_FFMPEG_PLUGINS=OFF` build remains FFmpeg-free.
+`LMFLOW_BUILD_FFMPEG_PLUGINS=OFF` build remains FFmpeg-free. CLI builds still load the
+23 base/image C++ kernels from the default `liblmflow_cpp_plugin`; the CLI executable
+itself contains only Rust `FileSource`/`FileSink`.
 
 ### Recommended: FFmpeg plugin pack
 
@@ -34,12 +36,13 @@ cmake --install build-plugins --prefix /opt/lmflow
 /opt/lmflow/bin/lmflow kernels --json
 ```
 
-This installs `liblmflow_audio_plugin.so` (or `.dylib`) and
-`liblmflow_video_plugin.so` under `bin/kernels/`. The CLI discovers them next to
-the executable. `LMFLOW_BUILD_FFMPEG_PLUGINS` requires `LMFLOW_BUILD_KERNELS=ON`
-and `LMFLOW_BUILD_CLI=ON`, and is mutually exclusive with
-`LMFLOW_BUILD_FFMPEG_KERNELS`. The static FFmpeg mode remains available for
-hosts that link the bundled kernel archive directly.
+This installs `liblmflow_cpp_plugin`, `liblmflow_audio_plugin`, and
+`liblmflow_video_plugin` (platform suffixes vary) under `bin/kernels/`. The CLI
+discovers them next to the executable. `LMFLOW_BUILD_FFMPEG_PLUGINS` requires the
+default `LMFLOW_BUILD_KERNEL_PLUGINS=ON` mode and is mutually exclusive with
+`LMFLOW_BUILD_FFMPEG_KERNELS`. The static FFmpeg mode remains available for hosts
+that link the bundled kernel archive directly; it requires
+`LMFLOW_BUILD_KERNEL_PLUGINS=OFF`.
 
 The test build adds `ffmpeg_graph_test`, `ffmpeg_plugin_fixture`, and
 `ffmpeg_plugin_cli`; the latter runs real WAV/MP3 and H.264/H.265 conversions
@@ -52,7 +55,7 @@ ctest --test-dir build-plugins -R 'ffmpeg_(graph_test|plugin_fixture|plugin_cli)
 ## Release binaries and runtime dependencies
 
 GitHub Releases provide `lmflow-<version>-linux-x86_64-ffmpeg.tar.gz` and
-`lmflow-<version>-macos-arm64-ffmpeg.tar.gz` desktop SDK archives with all 12
+`lmflow-<version>-macos-arm64-ffmpeg.tar.gz` desktop SDK archives with all 10
 audio/video kernels in the plugin pack under `bin/kernels/`, not statically in
 `bin/lmflow`. Keep that directory beside the executable when copying or moving the
 archive. The archives do not bundle FFmpeg. Install the FFmpeg 5.1+ runtime shared libraries on the target machine:
@@ -133,7 +136,7 @@ DirectShow on Windows. Device path syntax is platform-specific.
   packet at normal close. This keeps WAV/MP4 muxing simple but uses memory
   proportional to the recording.
 - H.264/H.265 output is MP4 with YUV420P; width and height must be even.
-- `AudioDecode` and `VideoDecodeH264`/`VideoDecodeH265` reject input whose
-  codec or container does not match the selected format or kernel name.
+- `AudioDecode` and `VideoDecode` reject input whose codec or container does
+  not match the selected `format`.
 - Capture cancellation is cooperative. Use `duration_ms` or `max_frames` for
   bounded capture; a blocking device read can delay Ctrl-C shutdown.
