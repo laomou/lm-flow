@@ -1365,7 +1365,7 @@ complete codec can replace the isolated implementation in `lmflow/cpp/kernels/cv
 
 ### Optional FFmpeg audio/video kernels
 
-These fourteen C++ kernels are compiled only when `LMFLOW_BUILD_FFMPEG_KERNELS=ON`. FFmpeg 5.1+
+These twelve C++ kernels are compiled only when `LMFLOW_BUILD_FFMPEG_KERNELS=ON`. FFmpeg 5.1+
 is an external system dependency, not vendored source. The CLI statically links the kernel archive and
 therefore needs the corresponding FFmpeg shared libraries at runtime.
 
@@ -1374,10 +1374,8 @@ therefore needs the corresponding FFmpeg shared libraries at runtime.
 | `AudioCapture` | source → interleaved `F32` PCM `BUFFER` |
 | `AudioFileRead` | source → encoded audio `BYTES` |
 | `AudioFileWrite` | encoded audio `BYTES` → forwarded `BYTES` |
-| `AudioDecodeMp3` | MP3 `BYTES` → interleaved `F32` PCM `BUFFER` |
-| `AudioEncodeMp3` | PCM `BUFFER` → MP3 `BYTES` at stream close |
-| `AudioDecodeWav` | WAV `BYTES` → interleaved `F32` PCM `BUFFER` |
-| `AudioEncodeWav` | PCM `BUFFER` → WAV `BYTES` at stream close |
+| `AudioDecode` | `format: mp3` or `format: wav` `BYTES` → interleaved `F32` PCM `BUFFER` |
+| `AudioEncode` | PCM `BUFFER` → MP3 or WAV `BYTES` at stream close |
 | `VideoCapture` | source → RGB24 `BUFFER` |
 | `VideoFileRead` | source → encoded video `BYTES` |
 | `VideoFileWrite` | encoded video `BYTES` → forwarded `BYTES` |

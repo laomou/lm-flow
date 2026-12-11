@@ -58,10 +58,8 @@ FFmpeg development libraries. Confirm the names with `lmflow kernels --json`.
 | `AudioCapture` | Capture platform microphone input as interleaved `f32` PCM. |
 | `AudioFileRead` | Read an audio file into one `BYTES` packet. |
 | `AudioFileWrite` | Write encoded audio `BYTES` packets to a file. |
-| `AudioDecodeMp3` | Decode MP3 `BYTES` to interleaved `f32` PCM. |
-| `AudioEncodeMp3` | Encode PCM to MP3 `BYTES` at stream close. |
-| `AudioDecodeWav` | Decode WAV `BYTES` to interleaved `f32` PCM. |
-| `AudioEncodeWav` | Encode PCM to WAV `BYTES` at stream close. |
+| `AudioDecode` | Decode MP3 or WAV `BYTES` to interleaved `f32` PCM; set `format: mp3` or `format: wav`. |
+| `AudioEncode` | Encode PCM to MP3 or WAV `BYTES` at stream close; set `format: mp3` or `format: wav`. |
 | `VideoCapture` | Capture platform camera input as RGB24 `BUFFER` packets. |
 | `VideoFileRead` | Read a video file into one `BYTES` packet. |
 | `VideoFileWrite` | Write encoded video `BYTES` packets to a file. |

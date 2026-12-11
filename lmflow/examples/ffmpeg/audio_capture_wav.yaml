@@ -1,4 +1,4 @@
-# AudioCapture -> AudioEncodeWav -> AudioFileWrite
+# AudioCapture -> AudioEncode{format: wav} -> AudioFileWrite
 nodes:
   - name: capture
     kernel: AudioCapture
@@ -11,9 +11,10 @@ nodes:
       duration_ms: ${duration_ms}
 
   - name: encode
-    kernel: AudioEncodeWav
+    kernel: AudioEncode
     input_ports: [pcm]
     output_ports: [wav]
+    options: { format: wav }
 
   - name: write
     kernel: AudioFileWrite

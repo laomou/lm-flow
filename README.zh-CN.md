@@ -262,7 +262,7 @@ lmflow-v0.4.0-linux-x86_64/
 └── lib/       liblmflow_core.a · liblmflow_kernels.a · liblmflow.so
 ```
 
-桌面 FFmpeg 变体发布为 `lmflow-<版本>-linux-x86_64-ffmpeg.tar.gz` 和 `lmflow-<版本>-macos-arm64-ffmpeg.tar.gz`，包含全部 14 个音视频算子，但不捆绑 FFmpeg；目标机器仍需安装 FFmpeg 5.1+ 动态库（例如 Debian/Ubuntu 执行 `sudo apt install ffmpeg`，macOS 执行 `brew install ffmpeg`）。
+桌面 FFmpeg 变体发布为 `lmflow-<版本>-linux-x86_64-ffmpeg.tar.gz` 和 `lmflow-<版本>-macos-arm64-ffmpeg.tar.gz`，包含全部 12 个音视频算子，但不捆绑 FFmpeg；目标机器仍需安装 FFmpeg 5.1+ 动态库（例如 Debian/Ubuntu 执行 `sudo apt install ffmpeg`，macOS 执行 `brew install ffmpeg`）。
 
 iOS 和 Android 归档只包含 SDK 库，不附带桌面 CLI。
 

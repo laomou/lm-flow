@@ -12,8 +12,9 @@ to each GitHub Release.
 
 ### Added
 
-- **Optional FFmpeg audio/video kernels.** Fourteen C++ kernels cover capture, file input/output,
-  and MP3/WAV/H.264/H.265 encoding/decoding. Enable `LMFLOW_BUILD_FFMPEG_KERNELS=ON` and install
+- **Optional FFmpeg audio/video kernels.** Twelve C++ kernels cover capture, file input/output,
+  and MP3/WAV/H.264/H.265 encoding/decoding. `AudioEncode` and `AudioDecode` select the audio
+  format with the `format` option (`mp3` or `wav`). Enable `LMFLOW_BUILD_FFMPEG_KERNELS=ON` and install
   the target-platform FFmpeg development libraries; FFmpeg is not vendored or downloaded. Examples
   live in `lmflow/examples/ffmpeg/`. CI builds and tests the FFmpeg configuration, and desktop
   releases add `linux-x86_64-ffmpeg` and `macos-arm64-ffmpeg` SDK variants; FFmpeg remains

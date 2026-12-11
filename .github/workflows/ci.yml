@@ -547,9 +547,9 @@ jobs:
         run: |
           cmake --install build-ffmpeg --prefix /tmp/lmflow-ffmpeg-sdk
           /tmp/lmflow-ffmpeg-sdk/bin/lmflow kernels --json > /tmp/lmflow-ffmpeg-kernels.json
-          for kernel in AudioCapture AudioFileRead AudioFileWrite AudioDecodeMp3 \
-            AudioEncodeMp3 AudioDecodeWav AudioEncodeWav VideoCapture VideoFileRead \
-            VideoFileWrite VideoDecodeH264 VideoEncodeH264 VideoDecodeH265 VideoEncodeH265; do
+          for kernel in AudioCapture AudioFileRead AudioFileWrite AudioDecode AudioEncode \
+            VideoCapture VideoFileRead VideoFileWrite VideoDecodeH264 VideoEncodeH264 \
+            VideoDecodeH265 VideoEncodeH265; do
             jq -e --arg kernel "$kernel" 'any(.kernels[]; .name == $kernel)' \
               /tmp/lmflow-ffmpeg-kernels.json > /dev/null
           done

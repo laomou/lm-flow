@@ -136,7 +136,7 @@ jobs:
               KERNELS_JSON="$("$PKG/bin/lmflow" kernels --json)"
               printf '%s\n' "$KERNELS_JSON" | grep -q '"name":"ScaleKernel"'
               if [ "${{ matrix.ffmpeg }}" = "ON" ]; then
-                for KERNEL in AudioCapture AudioFileRead AudioFileWrite AudioDecodeMp3 AudioEncodeMp3 AudioDecodeWav AudioEncodeWav VideoCapture VideoFileRead VideoFileWrite VideoDecodeH264 VideoEncodeH264 VideoDecodeH265 VideoEncodeH265; do
+                for KERNEL in AudioCapture AudioFileRead AudioFileWrite AudioDecode AudioEncode VideoCapture VideoFileRead VideoFileWrite VideoDecodeH264 VideoEncodeH264 VideoDecodeH265 VideoEncodeH265; do
                   printf '%s\n' "$KERNELS_JSON" | grep -q "\"name\":\"$KERNEL\""
                 done
               else

@@ -180,8 +180,18 @@ void RunGraph(const std::string& yaml, const std::string& name) {
   Require(finish.ok(), name + " failed: " + graph.last_error());
 }
 
-std::string AudioGraph(const fs::path& input, const std::string& decoder,
-                       const std::string& encoder, const fs::path& output) {
+void ExpectGraphFailure(const std::string& yaml, const std::string& expected,
+                        const std::string& name) {
+  lmflow::Graph graph = lmflow::Graph::from_yaml(yaml.c_str());
+  lmflow::Status status = graph.start();
+  if (status.ok()) status = graph.finish();
+  Require(!status.ok(), name + " unexpectedly succeeded");
+  Require(std::string(graph.last_error()).find(expected) != std::string::npos,
+          name + " returned an unexpected error: " + graph.last_error());
+}
+
+std::string AudioGraph(const fs::path& input, const std::string& decoder_format,
+                       const std::string& encoder_format, const fs::path& output) {
   return std::string(R"(
     nodes:
       - name: read
@@ -189,13 +199,15 @@ std::string AudioGraph(const fs::path& input, const std::string& decoder,
         output_ports: [data]
         options: { path: )") + YamlQuote(input.string()) + R"( }
       - name: decode
-        kernel: )" + decoder + R"(
+        kernel: AudioDecode
         input_ports: [data]
         output_ports: [pcm]
+        options: { format: )" + YamlQuote(decoder_format) + R"( }
       - name: encode
-        kernel: )" + encoder + R"(
+        kernel: AudioEncode
         input_ports: [pcm]
         output_ports: [encoded]
+        options: { format: )" + YamlQuote(encoder_format) + R"( }
       - name: write
         kernel: AudioFileWrite
         input_ports: [encoded]
@@ -245,31 +257,47 @@ void TestAudioRoundTrip(const TempDir& dir) {
   const fs::path wav_output = dir.path() / "roundtrip.wav";
   WriteWav(wav_input, kSampleRate, 1, pcm);
 
-  RunGraph(AudioGraph(wav_input, "AudioDecodeWav", "AudioEncodeMp3", mp3_output),
+  RunGraph(AudioGraph(wav_input, "wav", "mp3", mp3_output),
            "WAV to MP3 graph");
   const std::vector<uint8_t> mp3 = ReadFile(mp3_output);
-  Require(LooksLikeMp3(mp3), "AudioEncodeMp3 did not produce MP3 bytes");
+  Require(LooksLikeMp3(mp3), "AudioEncode(format=mp3) did not produce MP3 bytes");
 
-  RunGraph(AudioGraph(mp3_output, "AudioDecodeMp3", "AudioEncodeWav", wav_output),
+  RunGraph(AudioGraph(mp3_output, "mp3", "wav", wav_output),
            "MP3 to WAV graph");
   const WavInfo wav = ReadWavInfo(wav_output);
   Require(wav.sample_rate == kSampleRate && wav.channels == 1 &&
               wav.bits_per_sample == 16 && wav.data_size > 0,
-          "AudioEncodeWav produced an unexpected WAV format");
+          "AudioEncode(format=wav) produced an unexpected WAV format");
 
   const std::vector<uint8_t> wav_bytes = ReadFile(wav_input);
   std::string error;
   lmflow::ffmpeg::AudioDecoder wrong_codec;
   Require(!wrong_codec.OpenMemory(wav_bytes, 0, 0, &error, AV_CODEC_ID_MP3),
-          "AudioDecodeMp3 accepted WAV input");
+          "AudioDecode(format=mp3) accepted WAV input");
   Require(error.find("does not match") != std::string::npos,
           "audio codec mismatch error was not descriptive");
 
   lmflow::ffmpeg::AudioDecoder wrong_container;
   Require(!wrong_container.OpenMemory(mp3, 0, 0, &error, AV_CODEC_ID_NONE, "wav"),
-          "AudioDecodeWav accepted MP3 input");
+          "AudioDecode(format=wav) accepted MP3 input");
   Require(error.find("expected a wav stream") != std::string::npos,
           "audio container mismatch error was not descriptive");
+
+  const std::string invalid_format =
+      std::string(R"(
+        nodes:
+          - name: read
+            kernel: AudioFileRead
+            output_ports: [data]
+            options: { path: )") + YamlQuote(wav_input.string()) + R"( }
+          - name: decode
+            kernel: AudioDecode
+            input_ports: [data]
+            output_ports: [pcm]
+            options: { format: ogg }
+      )";
+  ExpectGraphFailure(invalid_format, "format must be mp3 or wav",
+                     "invalid AudioDecode format");
 
   std::printf("ffmpeg_graph_test: WAV <-> MP3 graph round-trip passed\n");
 }

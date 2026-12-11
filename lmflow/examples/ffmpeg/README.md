@@ -22,7 +22,7 @@ The default `LMFLOW_BUILD_FFMPEG_KERNELS=OFF` build remains FFmpeg-free.
 ## Release binaries and runtime dependencies
 
 GitHub Releases provide `lmflow-<version>-linux-x86_64-ffmpeg.tar.gz` and
-`lmflow-<version>-macos-arm64-ffmpeg.tar.gz` desktop SDK archives with all 14
+`lmflow-<version>-macos-arm64-ffmpeg.tar.gz` desktop SDK archives with all 12
 audio/video kernels registered in `bin/lmflow`. The archives do not bundle
 FFmpeg. Install the FFmpeg 5.1+ runtime shared libraries on the target machine:
 
@@ -102,7 +102,7 @@ DirectShow on Windows. Device path syntax is platform-specific.
   packet at normal close. This keeps WAV/MP4 muxing simple but uses memory
   proportional to the recording.
 - H.264/H.265 output is MP4 with YUV420P; width and height must be even.
-- `AudioDecodeMp3`/`AudioDecodeWav` and `VideoDecodeH264`/`VideoDecodeH265`
-  reject input whose codec or container does not match the kernel name.
+- `AudioDecode` and `VideoDecodeH264`/`VideoDecodeH265` reject input whose
+  codec or container does not match the selected format or kernel name.
 - Capture cancellation is cooperative. Use `duration_ms` or `max_frames` for
   bounded capture; a blocking device read can delay Ctrl-C shutdown.
