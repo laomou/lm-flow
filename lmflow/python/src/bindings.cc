@@ -1158,6 +1158,14 @@ PYBIND11_MODULE(_lmflow, m) {
   m.attr("CLOSE_CANCELLED") = static_cast<int>(LMFLOW_CLOSE_CANCELLED);
 
   m.def("abi_version", &lmflow_abi_version);
+  m.def("has_ffmpeg_kernels", []() -> bool {
+#ifdef LMFLOW_WITH_FFMPEG_KERNELS
+    return true;
+#else
+    return false;
+#endif
+  },
+        "Whether this extension bundles the optional FFmpeg audio/video kernels.");
 #ifdef LMFLOW_WITH_CV_TEST
   m.def("register_cv_test_kernels", [] { lmflow_register_cv_test_kernels(); },
         "Test-only: register the CV kernel (CvInvertTest); present only when the extension is built with --with-cv-test");

@@ -122,6 +122,7 @@ __all__ = [
     "DotView",
     "Timeout",
     "KernelError",
+    "has_ffmpeg_kernels",
     "has_cv_test_kernels",
     "register_cv_test_kernels",
     "type_id",
@@ -488,6 +489,16 @@ def kernel(name: str) -> Callable[[type], type]:
         return cls
 
     return decorator
+
+
+def has_ffmpeg_kernels() -> bool:
+    """Whether this extension bundles the optional audio/video kernels.
+
+    Linux and macOS wheels include them and bundle the required FFmpeg shared
+    libraries. Other builds may omit them to avoid an external FFmpeg dependency.
+    """
+
+    return bool(_native.has_ffmpeg_kernels())
 
 
 def has_cv_test_kernels() -> bool:

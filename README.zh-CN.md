@@ -151,13 +151,23 @@ print(out.next(timeout=5.0).as_int())   # 42
 g.close_all_inputs(); g.wait_done(timeout=5.0)
 ```
 
+Linux/macOS 的 wheel 还内置全部 10 个 FFmpeg 音视频 C++ 算子(`AudioCapture`、
+`AudioFileRead`、`AudioFileWrite`、`AudioDecode`、`AudioEncode`、`VideoCapture`、
+`VideoFileRead`、`VideoFileWrite`、`VideoDecode`、`VideoEncode`)。FFmpeg 共享运行库
+会一起打包进 wheel，**无需在系统安装 FFmpeg**。可用
+`lmflow.has_ffmpeg_kernels()` 检查是否可用；Windows wheel 目前只带基础/图像算子。
+采集输入依赖操作系统设备和驱动(Linux 为 ALSA/V4L2，macOS 为 AVFoundation)。
+随 wheel 打包的 FFmpeg 包含 GPL 组件(x264/x265),因此合并后的运行库为
+GPL-3.0-or-later;许可证与源码信息见 `third_party/ffmpeg-wheel/README.md`。
+图示例见 `lmflow/examples/ffmpeg/`。
+
 Python 算子侧 API 已在 `lmflow/python/lmflow/__init__.pyi` 中声明，IDE 和类型检查器可以发现
 `Context.side_packet`、`Context.input_timestamp`、`Packet.timestamp` 等 pybind11 方法。
 使用 `DelegatingExecutor` 的事件循环宿主可以调用 `Graph.pump_steps(max_steps)`，
 以有界方式推进委托任务，避免无限循环调用 `Graph.pump_step()`。
 
 > 只发布预编译 wheel —— 装不到匹配平台的 wheel 时,`pip install` 直接失败,而**不会**在你机器上编译源码。
-> 想本地从源码构建,就带子模块克隆再装(需要 Rust 工具链 + CMake):
+> 想本地从源码构建,就带子模块克隆再装(需要 Rust 工具链 + CMake;Linux/macOS 还需要 FFmpeg 开发库):
 >
 > ```bash
 > git clone --recursive https://github.com/laomou/lm-flow

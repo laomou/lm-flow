@@ -20,16 +20,26 @@ to each GitHub Release.
 
 ### Added
 
+- **Python wheels now include the FFmpeg audio/video kernels on Linux/macOS.** All ten
+  media operators are statically registered in the extension, and the minimal shared
+  FFmpeg runtime is bundled by auditwheel/delocate; installing `pylmflow` needs no system
+  FFmpeg. `lmflow.has_ffmpeg_kernels()` reports whether the extension includes them.
+  Windows wheels remain base/image-only. Wheel CI runs end-to-end MP3 and H.264/H.265
+  Python tests against the bundled runtime. The bundled FFmpeg build includes GPL
+  x264/x265 components, so the combined runtime is GPL-3.0-or-later; license texts and
+  source references ship with the wheel (see `third_party/ffmpeg-wheel/README.md`).
+
 - **Optional FFmpeg audio/video kernels.** Ten C++ kernels cover capture, file input/output,
   and MP3/WAV/H.264/H.265 encoding/decoding. `AudioEncode`/`AudioDecode` select `mp3` or `wav`,
   and `VideoEncode`/`VideoDecode` select `h264` or `h265`, through the required `format` option.
   Enable `LMFLOW_BUILD_FFMPEG_KERNELS=ON` with
-  `LMFLOW_BUILD_KERNEL_PLUGINS=OFF` and install the target-platform FFmpeg development libraries; FFmpeg is not vendored or downloaded. Examples
+  `LMFLOW_BUILD_KERNEL_PLUGINS=OFF` and install the target-platform FFmpeg development libraries; the native CMake build does not vendor or download FFmpeg. Examples
   live in `lmflow/examples/ffmpeg/`. CI builds and tests the FFmpeg configuration, and desktop
   releases add `linux-x86_64-ffmpeg` and `macos-arm64-ffmpeg` SDK variants. The new
   `LMFLOW_BUILD_FFMPEG_PLUGINS=ON` mode packages the 10 media operators under
-  `bin/kernels/` and keeps the CLI FFmpeg-free; the release variants use this plugin layout. FFmpeg remains
-  an external runtime shared-library dependency.
+  `bin/kernels/` and keeps the CLI FFmpeg-free; the release variants use this plugin layout.
+  For these native SDK variants, FFmpeg remains an external runtime shared-library dependency
+  (unlike the self-contained Python wheels).
 
 ### Changed
 
