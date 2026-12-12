@@ -666,13 +666,14 @@ jobs:
           cmake --install build-vulkan --prefix /tmp/lmflow-vulkan-sdk
       - name: 无 Vulkan 设备时测试应报告 skipped
         run: |
-          # Force the loader to see no ICDs; every adapter test must be skipped.
+          # Force the loader to see no ICDs. Device-dependent tests must skip;
+          # the constructor-failure regression uses a fake instance and must pass.
           env VK_ICD_FILENAMES=/tmp/lmflow-no-vulkan.json \
             VK_DRIVER_FILES=/tmp/lmflow-no-vulkan.json \
             ctest --test-dir build-vulkan -R "^lmflow_vulkan_" --output-on-failure \
             > /tmp/lmflow-vulkan-no-device.log 2>&1
           cat /tmp/lmflow-vulkan-no-device.log
-          test "$(grep -c "\*\*\*Skipped" /tmp/lmflow-vulkan-no-device.log)" -eq 5
+          test "$(grep -c "\*\*\*Skipped" /tmp/lmflow-vulkan-no-device.log)" -eq 6
       - name: 已安装 Vulkan component 可消费
         run: |
           cmake -S lmflow/adapters/vulkan/tests/consumer -B /tmp/lmflow-vulkan-consumer-build \
