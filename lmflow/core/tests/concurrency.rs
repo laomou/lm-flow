@@ -1347,7 +1347,7 @@ fn concurrent_send_and_cancel_release_all_payloads() {
     let base = ALIVE.load(Ordering::SeqCst);
     init();
 
-    for round in 0..20 {
+    for _round in 0..20 {
         let graph = std::sync::Arc::new(
             Graph::from_yaml(
                 r#"
