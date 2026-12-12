@@ -175,9 +175,9 @@ impl GraphInner {
 /// and joins the worker threads. After termination, [`reset`](Graph::reset) puts the graph back to
 /// a startable state while keeping already-opened kernel instances alive, so an expensive one-off
 /// such as loading a model is not repeated.
-#[derive(Clone)]
 pub struct Graph {
     inner: Arc<GraphInner>,
+    owns_lifecycle: bool,
 }
 
 impl Graph {
@@ -195,7 +195,17 @@ impl Graph {
         let inner = GraphInner::build(cfg)?;
         Ok(Self {
             inner: Arc::new(inner),
+            owns_lifecycle: true,
         })
+    }
+
+    /// Clone the Arc-backed view for one FFI call without transferring lifecycle ownership.
+    /// Only the Graph stored in GraphSlot owns executor shutdown on drop.
+    pub(crate) fn snapshot(&self) -> Self {
+        Self {
+            inner: Arc::clone(&self.inner),
+            owns_lifecycle: false,
+        }
     }
 
     pub fn state(&self) -> State {
@@ -492,6 +502,9 @@ impl Drop for Graph {
     /// 工作线程手上 —— 于是 `GraphInner::drop` 在工作线程上运行,`shutdown` 变成
     /// **join 自己**,得到 `EDEADLK`。先在宿主线程 join 完,worker 就不存在了。
     fn drop(&mut self) {
+        if !self.owns_lifecycle {
+            return;
+        }
         // Input/Poller handles retain GraphInner. Stop accepting work and finish
         // cancellation while executors can still drain their claimed tasks; merely
         // joining workers leaves those handles attached to a permanently live graph.
