@@ -4,14 +4,14 @@
 
 [![crates.io](https://img.shields.io/crates/v/lmflow.svg?logo=rust)](https://crates.io/crates/lmflow)
 [![PyPI](https://img.shields.io/pypi/v/pylmflow.svg?logo=pypi&logoColor=white)](https://pypi.org/project/pylmflow/)
-[![docs](https://img.shields.io/badge/docs-lm--flow-blue)](https://laomou.github.io/lm-flow/)
+[![docs](https://img.shields.io/badge/docs-lm--flow-blue)](https://laomou.github.io/lmflow/)
 [![ci](https://github.com/laomou/lm-flow/actions/workflows/ci.yml/badge.svg)](https://github.com/laomou/lm-flow/actions/workflows/ci.yml)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 一个数据流图计算框架:把计算描述成**有向图**,节点是**算子(Kernel)**,边上流动**带时间戳的数据包(Packet)**。
 引擎用 Rust 实现(调度、线程、队列、拓扑),对外只暴露一层稳定的 **C ABI**;算子可以用 **Rust**、**C++** 或 **Python** 编写。
 
-📖 **文档**:<https://laomou.github.io/lm-flow/> —— [Rust](https://laomou.github.io/lm-flow/rust/) · [C / C++](https://laomou.github.io/lm-flow/cpp/) · [Python](https://laomou.github.io/lm-flow/python/)
+📖 **文档**:<https://laomou.github.io/lmflow/> —— [Rust](https://laomou.github.io/lmflow/rust/) · [C / C++](https://laomou.github.io/lmflow/cpp/) · [Python](https://laomou.github.io/lmflow/python/)
 
 ```text
   宿主(Rust / C++ / Python) ── 驱动图
@@ -364,15 +364,15 @@ cargo bench --bench packet      # Packet clone 与 CoW
 
 ## 文档
 
-<https://laomou.github.io/lm-flow/> —— 一个站点,三端 API:
+<https://laomou.github.io/lmflow/> —— 一个站点,三端 API:
 
 | 端 | 文档 | 来源 |
 |---|---|---|
-| Rust | [`/rust/`](https://laomou.github.io/lm-flow/rust/)(跟 `main`)· [docs.rs/lmflow](https://docs.rs/lmflow)(已发布版本) | `lmflow/core/src/` 的 doc 注释 |
-| C / C++ | [`/cpp/`](https://laomou.github.io/lm-flow/cpp/) —— 手写指南 | `lmflow/include/lmflow/flow.h`,ABI 的权威定义 |
-| Python | [`/python/`](https://laomou.github.io/lm-flow/python/) | `lmflow/python/lmflow/__init__.py` 的 docstring |
+| Rust | [`/rust/`](https://laomou.github.io/lmflow/rust/)(跟 `main`)· [docs.rs/lmflow](https://docs.rs/lmflow)(已发布版本) | `lmflow/core/src/` 的 doc 注释 |
+| C / C++ | [`/cpp/`](https://laomou.github.io/lmflow/cpp/) —— 手写指南 | `lmflow/include/lmflow/flow.h`,ABI 的权威定义 |
+| Python | [`/python/`](https://laomou.github.io/lmflow/python/) | `lmflow/python/lmflow/__init__.py` 的 docstring |
 
-设计方案 —— 调度模型、时间戳与终止语义、锁序规则、决策记录 —— 是 [`docs/design.md`](docs/design.md)(中文,权威),同时渲染在 [`/design/`](https://laomou.github.io/lm-flow/design/)。
+设计方案 —— 调度模型、时间戳与终止语义、锁序规则、决策记录 —— 是 [`docs/design.md`](docs/design.md)(中文,权威),同时渲染在 [`/design/`](https://laomou.github.io/lmflow/design/)。
 
 发布记录见 [`CHANGELOG.md`](CHANGELOG.md)。
 

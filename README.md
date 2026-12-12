@@ -4,13 +4,13 @@
 
 [![crates.io](https://img.shields.io/crates/v/lmflow.svg?logo=rust)](https://crates.io/crates/lmflow)
 [![PyPI](https://img.shields.io/pypi/v/pylmflow.svg?logo=pypi&logoColor=white)](https://pypi.org/project/pylmflow/)
-[![docs](https://img.shields.io/badge/docs-lm--flow-blue)](https://laomou.github.io/lm-flow/)
+[![docs](https://img.shields.io/badge/docs-lm--flow-blue)](https://laomou.github.io/lmflow/)
 [![ci](https://github.com/laomou/lm-flow/actions/workflows/ci.yml/badge.svg)](https://github.com/laomou/lm-flow/actions/workflows/ci.yml)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 A dataflow-graph engine: computation is described as a **directed graph** — nodes are **kernels**, and **timestamped packets** flow along the edges. The engine is written in Rust (scheduling, threads, queues, topology) and exposes a single stable **C ABI**; kernels can be written in **Rust**, **C++** or **Python**.
 
-📖 **Documentation**: <https://laomou.github.io/lm-flow/> — [Rust](https://laomou.github.io/lm-flow/rust/) · [C / C++](https://laomou.github.io/lm-flow/cpp/) · [Python](https://laomou.github.io/lm-flow/python/)
+📖 **Documentation**: <https://laomou.github.io/lmflow/> — [Rust](https://laomou.github.io/lmflow/rust/) · [C / C++](https://laomou.github.io/lmflow/cpp/) · [Python](https://laomou.github.io/lmflow/python/)
 
 ```text
   Host (Rust / C++ / Python) ── drives the graph
@@ -397,15 +397,15 @@ does not enforce noisy timing thresholds on shared runners.
 
 ## Documentation
 
-<https://laomou.github.io/lm-flow/> — one site, three API surfaces:
+<https://laomou.github.io/lmflow/> — one site, three API surfaces:
 
 | Surface | Reference | Generated from |
 |---|---|---|
-| Rust | [`/rust/`](https://laomou.github.io/lm-flow/rust/) (tracks `main`) · [docs.rs/lmflow](https://docs.rs/lmflow) (released version) | doc comments in `lmflow/core/src/` |
-| C / C++ | [`/cpp/`](https://laomou.github.io/lm-flow/cpp/) — hand-written guide | `lmflow/include/lmflow/flow.h`, the authoritative ABI definition |
-| Python | [`/python/`](https://laomou.github.io/lm-flow/python/) | docstrings in `lmflow/python/lmflow/__init__.py` |
+| Rust | [`/rust/`](https://laomou.github.io/lmflow/rust/) (tracks `main`) · [docs.rs/lmflow](https://docs.rs/lmflow) (released version) | doc comments in `lmflow/core/src/` |
+| C / C++ | [`/cpp/`](https://laomou.github.io/lmflow/cpp/) — hand-written guide | `lmflow/include/lmflow/flow.h`, the authoritative ABI definition |
+| Python | [`/python/`](https://laomou.github.io/lmflow/python/) | docstrings in `lmflow/python/lmflow/__init__.py` |
 
-The design document — scheduling model, timestamp and termination semantics, lock ordering rules and the decision log — is [`docs/design.md`](docs/design.md) (Chinese, authoritative), also rendered at [`/design/`](https://laomou.github.io/lm-flow/design/).
+The design document — scheduling model, timestamp and termination semantics, lock ordering rules and the decision log — is [`docs/design.md`](docs/design.md) (Chinese, authoritative), also rendered at [`/design/`](https://laomou.github.io/lmflow/design/).
 
 Release notes are in [`CHANGELOG.md`](CHANGELOG.md).
 
