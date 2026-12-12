@@ -81,6 +81,26 @@ if(LMFLOW_BUILD_VULKAN_ADAPTER AND LMFLOW_BUILD_TESTS
   add_dependencies(lmflow_vulkan_chain_test flow_engine)
   add_test(NAME lmflow_vulkan_chain_test COMMAND lmflow_vulkan_chain_test)
   set_tests_properties(lmflow_vulkan_chain_test PROPERTIES SKIP_RETURN_CODE 77)
+
+  # GNU ld --wrap injects failures at the exact Vulkan calls. These regressions do
+  # not need a GPU: the init case uses a fake instance, and the submit case skips
+  # when no usable device is available.
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(lmflow_vulkan_failure_test tests/failure_test.cc)
+    target_link_libraries(lmflow_vulkan_failure_test PRIVATE lmflow::vulkan)
+    add_dependencies(lmflow_vulkan_failure_test flow_engine)
+    target_link_options(lmflow_vulkan_failure_test PRIVATE
+      "LINKER:--wrap=vkQueueSubmit"
+      "LINKER:--wrap=vkCreateInstance"
+      "LINKER:--wrap=vkEnumeratePhysicalDevices"
+      "LINKER:--wrap=vkDestroyInstance")
+    add_test(NAME lmflow_vulkan_failure_submit COMMAND lmflow_vulkan_failure_test submit)
+    add_test(NAME lmflow_vulkan_failure_init COMMAND lmflow_vulkan_failure_test init)
+    set_tests_properties(
+      lmflow_vulkan_failure_submit
+      lmflow_vulkan_failure_init
+      PROPERTIES SKIP_RETURN_CODE 77)
+  endif()
 endif()
 
 if(LMFLOW_BUILD_VULKAN_ADAPTER AND LMFLOW_BUILD_BENCHMARKS
