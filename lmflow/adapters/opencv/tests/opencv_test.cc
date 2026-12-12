@@ -10,6 +10,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
+#include <stdexcept>
+#include <string>
 
 #include "lmflow/opencv.hpp"
 
@@ -21,6 +24,40 @@
       return EXIT_FAILURE;                                                      \
     }                                                                           \
   } while (false)
+
+static void ReleaseExternalBuffer(void*) {}
+
+static lmflow::Packet AdoptExternalBuffer(const LMFlowBuffer& buffer) {
+  lmflow::Packet packet =
+      lmflow::Packet::AdoptBuffer(buffer, &ReleaseExternalBuffer, nullptr);
+  if (packet.IsEmpty()) {
+    const char* error = lmflow_last_error();
+    throw std::runtime_error(std::string("failed to adopt test buffer: ") +
+                             (error ? error : "unknown error"));
+  }
+  return packet;
+}
+
+template <typename F>
+static bool RejectsWith(F&& fn, const std::string& expected) {
+  try {
+    fn();
+  } catch (const std::invalid_argument& error) {
+    return std::string(error.what()).find(expected) != std::string::npos;
+  }
+  return false;
+}
+
+static bool RejectsPacketWithBothViews(const LMFlowBuffer& buffer,
+                                       const std::string& expected) {
+  lmflow::Packet packet = AdoptExternalBuffer(buffer);
+  cv::Mat mutable_view;
+  const bool view_rejected =
+      RejectsWith([&] { (void)lmflow::CvView(packet); }, expected);
+  const bool mutable_rejected =
+      RejectsWith([&] { (void)lmflow::CvMutable(packet, &mutable_view); }, expected);
+  return view_rejected && mutable_rejected;
+}
 
 int main() {
   // 1) 引擎分配缓冲 -> cv::Mat 写入 -> 只读视图读回
@@ -128,6 +165,165 @@ int main() {
       rejected = true;
     }
     CHECK(rejected);
+  }
+
+  // 9) 行填充是合法布局:2-D 与 HWC 视图都必须保留行步长
+  {
+    uint8_t storage[128]{};
+    LMFlowBuffer buffer{};
+    buffer.data = storage;
+    buffer.ndim = 2;
+    buffer.dtype = LMFLOW_DTYPE_U8;
+    buffer.shape[0] = 2;
+    buffer.shape[1] = 4;
+    buffer.strides[0] = 12;
+    buffer.strides[1] = 1;
+    lmflow::Packet packet = AdoptExternalBuffer(buffer);
+    cv::Mat view = lmflow::CvView(packet);
+    CHECK(view.rows == 2 && view.cols == 4 && view.step[0] == 12);
+    view.at<uint8_t>(1, 3) = 31;
+    cv::Mat mutable_view;
+    CHECK(lmflow::CvMutable(packet, &mutable_view) == LMFLOW_OK);
+    CHECK(mutable_view.step[0] == 12);
+    mutable_view.at<uint8_t>(0, 2) = 47;
+    CHECK(view.at<uint8_t>(0, 2) == 47);
+
+    buffer.ndim = 3;
+    buffer.shape[0] = 2;
+    buffer.shape[1] = 3;
+    buffer.shape[2] = 3;
+    buffer.strides[0] = 16;
+    buffer.strides[1] = 3;
+    buffer.strides[2] = 1;
+    lmflow::Packet color = AdoptExternalBuffer(buffer);
+    const cv::Mat color_view = lmflow::CvView(color);
+    CHECK(color_view.rows == 2 && color_view.cols == 3 && color_view.channels() == 3);
+    CHECK(color_view.step[0] == 16);
+    cv::Mat mutable_color;
+    CHECK(lmflow::CvMutable(color, &mutable_color) == LMFLOW_OK);
+    CHECK(mutable_color.step[0] == 16);
+  }
+
+  // 10) 2-D 转置布局有非像素步长,必须拒绝
+  {
+    uint8_t storage[32]{};
+    LMFlowBuffer buffer{};
+    buffer.data = storage;
+    buffer.ndim = 2;
+    buffer.dtype = LMFLOW_DTYPE_U8;
+    buffer.shape[0] = 2;
+    buffer.shape[1] = 3;
+    buffer.strides[0] = 3;
+    buffer.strides[1] = 2;
+    CHECK(RejectsPacketWithBothViews(buffer, "requires stride[1]"));
+  }
+
+  // 11) 负行步长不能转换为 size_t,必须拒绝
+  {
+    uint8_t storage[32]{};
+    LMFlowBuffer buffer{};
+    buffer.data = storage + 4;
+    buffer.ndim = 2;
+    buffer.dtype = LMFLOW_DTYPE_U8;
+    buffer.shape[0] = 2;
+    buffer.shape[1] = 4;
+    buffer.strides[0] = -4;
+    buffer.strides[1] = 1;
+    CHECK(RejectsPacketWithBothViews(buffer, "non-negative stride[0]"));
+  }
+
+  // 12) 非空视图的零行步长会重叠行,必须拒绝
+  {
+    uint8_t storage[32]{};
+    LMFlowBuffer buffer{};
+    buffer.data = storage;
+    buffer.ndim = 2;
+    buffer.dtype = LMFLOW_DTYPE_U8;
+    buffer.shape[0] = 2;
+    buffer.shape[1] = 4;
+    buffer.strides[0] = 0;
+    buffer.strides[1] = 1;
+    CHECK(RejectsPacketWithBothViews(buffer, "positive stride[0]"));
+  }
+
+  // 13) 行步长小于打包行字节数会导致行重叠,必须拒绝
+  {
+    uint8_t storage[32]{};
+    LMFlowBuffer buffer{};
+    buffer.data = storage;
+    buffer.ndim = 2;
+    buffer.dtype = LMFLOW_DTYPE_U8;
+    buffer.shape[0] = 2;
+    buffer.shape[1] = 4;
+    buffer.strides[0] = 3;
+    buffer.strides[1] = 1;
+    CHECK(RejectsPacketWithBothViews(buffer, "smaller than packed row bytes"));
+  }
+
+  // 14) HWC 列之间有填充时,内层步长不再等于像素大小
+  {
+    uint8_t storage[64]{};
+    LMFlowBuffer buffer{};
+    buffer.data = storage;
+    buffer.ndim = 3;
+    buffer.dtype = LMFLOW_DTYPE_U8;
+    buffer.shape[0] = 2;
+    buffer.shape[1] = 3;
+    buffer.shape[2] = 3;
+    buffer.strides[0] = 16;
+    buffer.strides[1] = 4;
+    buffer.strides[2] = 1;
+    CHECK(RejectsPacketWithBothViews(buffer, "requires stride[1]"));
+  }
+
+  // 15) planar/channel-strided HWC 不是 cv::Mat 的交错布局
+  {
+    uint8_t storage[64]{};
+    LMFlowBuffer buffer{};
+    buffer.data = storage;
+    buffer.ndim = 3;
+    buffer.dtype = LMFLOW_DTYPE_U8;
+    buffer.shape[0] = 2;
+    buffer.shape[1] = 3;
+    buffer.shape[2] = 3;
+    buffer.strides[0] = 9;
+    buffer.strides[1] = 3;
+    buffer.strides[2] = 3;
+    CHECK(RejectsPacketWithBothViews(buffer, "requires stride[2]"));
+  }
+
+  // 16) OpenCV 无法表示的维度与通道数必须在构造 Mat 前拒绝
+  {
+    uint8_t storage[64]{};
+    LMFlowBuffer buffer{};
+    buffer.data = storage;
+    buffer.ndim = 3;
+    buffer.dtype = LMFLOW_DTYPE_U8;
+    buffer.shape[0] = 2;
+    buffer.shape[1] = 1;
+    buffer.shape[2] = 1;
+    buffer.strides[0] = 1;
+    buffer.strides[1] = 1;
+    buffer.strides[2] = 1;
+    buffer.shape[0] = static_cast<int64_t>(std::numeric_limits<int>::max()) + 1;
+    CHECK(RejectsPacketWithBothViews(buffer, "shape[0] must fit"));
+
+    buffer.shape[0] = 2;
+    buffer.shape[2] = static_cast<int64_t>(CV_CN_MAX) + 1;
+    buffer.strides[0] = buffer.shape[2];
+    buffer.strides[1] = buffer.shape[2];
+    CHECK(RejectsPacketWithBothViews(buffer, "channel count must be in"));
+  }
+
+  // 17) 合法空视图允许零行步长和空数据指针
+  {
+    LMFlowBuffer buffer{};
+    buffer.ndim = 2;
+    buffer.dtype = LMFLOW_DTYPE_U8;
+    buffer.shape[1] = 4;
+    buffer.strides[1] = 1;
+    const cv::Mat empty = lmflow::CvWrap(buffer);
+    CHECK(empty.empty() && empty.rows == 0 && empty.cols == 4);
   }
 
   std::printf("all lmflow OpenCV adapter tests passed\n");
