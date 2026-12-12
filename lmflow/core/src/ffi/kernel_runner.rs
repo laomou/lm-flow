@@ -126,11 +126,12 @@ pub unsafe extern "C" fn lmflow_kernel_runner_try_next(
         let Some(handle) = runner_ref(p) else {
             return fail(Error::InvalidArg("kernel runner handle is null".into()));
         };
+        if out.is_null() {
+            return fail(Error::InvalidArg("output packet pointer is null".into()));
+        }
         match handle.runner.try_output(port) {
             Ok(Some(packet)) => {
-                if !out.is_null() {
-                    *out = own_packet(packet);
-                }
+                *out = own_packet(packet);
                 code::OK
             }
             Ok(None) => code::WOULD_BLOCK,

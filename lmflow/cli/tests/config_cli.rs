@@ -11,6 +11,41 @@ fn write_config(contents: &str) -> std::path::PathBuf {
 }
 
 #[test]
+fn task_parameter_placeholders_in_comments_are_ignored() {
+    let path = write_config(
+        r#"
+# Example: set ${queue} to control the queue size.
+# Malformed placeholder examples are also harmless: ${
+# Invalid placeholder keys must not be validated in comments: ${not-valid}
+max_queue_size: ${queue}
+nodes:
+  - name: "node-${name}" # ${commented_out}
+    kernel: NotLinkedYet
+    input_ports: [in]
+    output_ports: [out]
+input_ports: [in]
+output_ports: [out]
+"#,
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_lmflow"))
+        .args([
+            "check-config",
+            path.to_str().unwrap(),
+            "--json",
+            "--",
+            "queue=7",
+            "name=demo",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["nodes"][0]["name"], "node-demo");
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn json_success_contains_expanded_topology() {
     let path = write_config(
         r#"

@@ -553,7 +553,8 @@ bool lmflow_ctx_option_bool(const LMFlowContext*, const char* key, bool def);
 /* 返回值生命周期随 graph;key 不存在则原样返回 def(不拷贝) */
 const char* lmflow_ctx_option_str(const LMFlowContext*, const char* key, const char* def);
 
-/* 必需参数:缺失 / 类型不符 → LMFLOW_ERR_INVALID_ARG,并置 lmflow_last_error 说明是哪个 key */
+/* 必需参数:out 为 NULL、key 缺失 / 类型不符 → LMFLOW_ERR_INVALID_ARG,
+ * 并置 lmflow_last_error 说明原因。 */
 LMFlowStatus lmflow_ctx_require_option_i64(const LMFlowContext*, const char* key, int64_t* out);
 LMFlowStatus lmflow_ctx_require_option_f64(const LMFlowContext*, const char* key, double* out);
 LMFlowStatus lmflow_ctx_require_option_bool(const LMFlowContext*, const char* key, bool* out);
@@ -771,7 +772,8 @@ LMFlowStatus lmflow_kernel_runner_add_input(
     LMFlowKernelRunner*, size_t port, LMFlowPacket packet);
 /* 运行一次 process，使用 timestamp 作为本次调用的 input_timestamp。 */
 LMFlowStatus lmflow_kernel_runner_process(LMFlowKernelRunner*, int64_t timestamp);
-/* 非阻塞读取 process/close 产生的输出；暂无输出返回 LMFLOW_ERR_WOULD_BLOCK。 */
+/* 非阻塞读取 process/close 产生的输出；暂无输出返回 LMFLOW_ERR_WOULD_BLOCK。
+ * out 为 NULL 时返回 LMFLOW_ERR_INVALID_ARG,且不消费 packet。 */
 LMFlowStatus lmflow_kernel_runner_try_next(
     LMFlowKernelRunner*, size_t port, LMFlowPacket* out);
 LMFlowStatus lmflow_kernel_runner_close(LMFlowKernelRunner*);
