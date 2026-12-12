@@ -26,7 +26,10 @@ fn graph_last_error_buffer_survives_graph_free() {
 
     unsafe { lmflow_graph_free(graph) };
 
-    assert_eq!(unsafe { CStr::from_ptr(error) }.to_bytes(), snapshot.to_bytes());
+    assert_eq!(
+        unsafe { CStr::from_ptr(error) }.to_bytes(),
+        snapshot.to_bytes()
+    );
 }
 
 #[test]
