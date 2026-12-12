@@ -1935,6 +1935,31 @@ nodes:
     }
 
     #[test]
+    fn manual_block_rejects_parallel_invocations_for_unsafe_cell_safety() {
+        let error = GraphConfig::from_yaml(
+            r#"
+input_ports: [in]
+output_ports: [out]
+nodes:
+  - name: serial_block
+    max_in_flight: 2
+    input_ports: [in]
+    output_ports: [out]
+    block:
+      - kernel: AddScalarKernel
+        input_ports: [in]
+        output_ports: [out]
+"#,
+        )
+        .unwrap_err();
+        assert_eq!(error.code(), crate::status::code::INVALID_ARG);
+        assert!(
+            error.to_string().contains("max_in_flight > 1"),
+            "unexpected Block concurrency validation error: {error}"
+        );
+    }
+
+    #[test]
     fn manual_block_rejects_ambiguous_or_non_linear_forms() {
         let cases = [
             (
