@@ -1388,10 +1388,13 @@ output_ports: ["out"]
         barrier.wait();
         sender.join().unwrap();
         canceller.join().unwrap();
-        assert!(matches!(
-            graph.wait_done_timeout(Duration::from_secs(30)),
-            Err(lmflow::Error::Cancelled)
-        ));
+        // Dropping the sender's Input does not close its graph port.
+        graph.close_all_inputs();
+        let wait_result = graph.wait_done_timeout(Duration::from_secs(30));
+        assert!(
+            matches!(&wait_result, Err(lmflow::Error::Cancelled)),
+            "expected cancellation, got {wait_result:?}"
+        );
         while poller.try_next().is_some() {}
     }
 
