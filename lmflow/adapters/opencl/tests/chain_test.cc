@@ -11,7 +11,7 @@
 // 三个算子(OclUpload/OclResize/OclAffine + OclDownload)都由 lmflow_opencl_kernels 档案静态
 // 自注册,本测试链的就是该档案,故图里直接引用、无需手写注册。
 //
-// 无 OpenCL 设备时优雅跳过(return 0),与其它 OpenCL 测试一致。
+// 无 OpenCL 设备时返回 77,由 CTest 报告为 skipped。
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -213,7 +213,7 @@ int main() {
     lmflow::ocl::Context::Shared();
   } catch (const std::exception& e) {
     std::printf("skipping: no usable OpenCL device (%s)\n", e.what());
-    return 0;
+    return 77;
   }
 
   std::printf("OclAffine 数值(out = in * scale + shift,对照 CPU 参考):\n");

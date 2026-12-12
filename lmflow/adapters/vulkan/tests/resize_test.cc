@@ -170,7 +170,7 @@ int main() {
     lmflow::vk::Context::Shared();
   } catch (const std::exception& e) {
     std::printf("skipping: no usable Vulkan device (%s)\n", e.what());
-    return failures == 0 ? 0 : 1;
+    return failures == 0 ? 77 : 1;
   }
 
   const char* forced = std::getenv("LMFLOW_VK_FORCE_STAGING");

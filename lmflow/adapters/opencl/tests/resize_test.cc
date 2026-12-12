@@ -169,7 +169,7 @@ int main() {
     lmflow::ocl::Context::Shared();
   } catch (const std::exception& e) {
     std::printf("skipping: no usable OpenCL device (%s)\n", e.what());
-    return failures == 0 ? 0 : 1;
+    return failures == 0 ? 77 : 1;
   }
 
   std::printf("OclResize 数值对照 CPU 参考(半像素中心双线性):\n");

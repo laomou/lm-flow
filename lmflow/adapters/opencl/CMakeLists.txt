@@ -64,6 +64,14 @@ if(LMFLOW_BUILD_OPENCL_ADAPTER AND LMFLOW_BUILD_TESTS
   target_link_libraries(lmflow_opencl_chain_test PRIVATE lmflow::opencl_kernels)
   add_dependencies(lmflow_opencl_chain_test flow_engine)
   add_test(NAME lmflow_opencl_chain_test COMMAND lmflow_opencl_chain_test)
+
+  # Optional GPU hardware absence is a real CTest skip, not a passing test.
+  set_tests_properties(
+    lmflow_opencl_test
+    lmflow_opencl_pool_test
+    lmflow_opencl_resize_test
+    lmflow_opencl_chain_test
+    PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
 if(LMFLOW_BUILD_OPENCL_ADAPTER AND LMFLOW_BUILD_BENCHMARKS

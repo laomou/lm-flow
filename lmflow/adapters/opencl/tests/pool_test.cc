@@ -47,7 +47,7 @@ int main() {
     context = Context::Shared();
   } catch (const std::exception& e) {
     std::printf("skipping: no usable OpenCL device (%s)\n", e.what());
-    return 0;
+    return 77;
   }
 
   std::printf("OpenCL buffer 池行为:\n");
