@@ -37,7 +37,7 @@ cargo add lmflow
 cares what language a kernel is written in.
 
 Full documentation: <https://docs.rs/lmflow> (this crate) ·
-<https://laomou.github.io/lm-flow/> (the whole project: Rust / C++ / Python).
+<https://laomou.github.io/lmflow/> (the whole project: Rust / C++ / Python).
 
 ### Built-in Rust kernels
 
