@@ -1759,7 +1759,7 @@ output_ports: [out]
             g = graph(one_node("TTimeoutSlow"))
             g.start()
             g.input("in").send(iteration, ts=0)
-            gate = threading.Barrier(4)
+            gate = threading.Barrier(5)
             errors = []
 
             def run(action):
@@ -1776,6 +1776,7 @@ output_ports: [out]
             threads = [
                 threading.Thread(target=run, args=(lambda: g.wait_done(timeout=2.0),)),
                 threading.Thread(target=run, args=(g.cancel,)),
+                threading.Thread(target=run, args=(g.close,)),
                 threading.Thread(target=run, args=(g.close,)),
             ]
             for thread in threads:

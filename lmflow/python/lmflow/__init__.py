@@ -605,7 +605,10 @@ class Graph:
             self._closed = True
             if self._async_driver is not None:
                 self._async_driver.close()
-            self._g.close()
+        # Always enter the native close barrier. A second Python thread may have
+        # set _closed while the first close is still draining native calls; the
+        # C++ wrapper makes concurrent close callers wait for the same completion.
+        self._g.close()
 
     def __del__(self) -> None:  # pragma: no cover - 兜底,时机不保证
         try:
