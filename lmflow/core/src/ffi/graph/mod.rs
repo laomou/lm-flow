@@ -51,7 +51,7 @@ fn graph_slots() -> &'static Mutex<HashMap<usize, Arc<GraphSlot>>> {
 pub(super) fn new_slot() -> *mut LMFlowGraph {
     static NEXT_HANDLE: AtomicUsize = AtomicUsize::new(1);
     let Ok(handle_id) =
-        NEXT_HANDLE.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+        NEXT_HANDLE.try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
     else {
         return std::ptr::null_mut();
     };
@@ -99,5 +99,6 @@ fn with_graph<F: FnOnce(&Graph) -> i32>(g: *mut LMFlowGraph, f: F) -> i32 {
 // the operation, even when another thread removes the opaque handle from the registry.
 pub(super) fn graph_of(g: *mut LMFlowGraph) -> Option<Graph> {
     let slot = slot(g)?;
-    slot.graph.lock().ok()?.as_ref().map(Graph::snapshot)
+    let graph = slot.graph.lock().ok()?.as_ref().map(Graph::snapshot);
+    graph
 }
