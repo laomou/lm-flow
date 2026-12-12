@@ -673,7 +673,7 @@ jobs:
             ctest --test-dir build-vulkan -R "^lmflow_vulkan_" --output-on-failure \
             > /tmp/lmflow-vulkan-no-device.log 2>&1
           cat /tmp/lmflow-vulkan-no-device.log
-          test "$(grep -c "\*\*\*Skipped" /tmp/lmflow-vulkan-no-device.log)" -eq 6
+          test "$(grep -c "\*\*\*Skipped" /tmp/lmflow-vulkan-no-device.log)" -eq 7
       - name: 已安装 Vulkan component 可消费
         run: |
           cmake -S lmflow/adapters/vulkan/tests/consumer -B /tmp/lmflow-vulkan-consumer-build \

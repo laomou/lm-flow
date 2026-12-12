@@ -100,6 +100,40 @@ if(LMFLOW_BUILD_VULKAN_ADAPTER AND LMFLOW_BUILD_TESTS
       lmflow_vulkan_failure_submit
       lmflow_vulkan_failure_init
       PROPERTIES SKIP_RETURN_CODE 77)
+
+    add_executable(lmflow_vulkan_exception_test tests/exception_test.cc)
+    target_include_directories(lmflow_vulkan_exception_test PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_link_libraries(lmflow_vulkan_exception_test PRIVATE lmflow::vulkan)
+    add_dependencies(lmflow_vulkan_exception_test flow_engine)
+    target_link_options(lmflow_vulkan_exception_test PRIVATE
+      "LINKER:--wrap=vkCreateShaderModule"
+      "LINKER:--wrap=vkDestroyShaderModule"
+      "LINKER:--wrap=vkCreateDescriptorSetLayout"
+      "LINKER:--wrap=vkDestroyDescriptorSetLayout"
+      "LINKER:--wrap=vkCreatePipelineLayout"
+      "LINKER:--wrap=vkDestroyPipelineLayout"
+      "LINKER:--wrap=vkCreateComputePipelines"
+      "LINKER:--wrap=vkDestroyPipeline"
+      "LINKER:--wrap=vkAllocateCommandBuffers"
+      "LINKER:--wrap=vkFreeCommandBuffers"
+      "LINKER:--wrap=vkAllocateDescriptorSets"
+      "LINKER:--wrap=vkFreeDescriptorSets"
+      "LINKER:--wrap=vkCreateBuffer"
+      "LINKER:--wrap=vkDestroyBuffer"
+      "LINKER:--wrap=vkAllocateMemory"
+      "LINKER:--wrap=vkFreeMemory"
+      "LINKER:--wrap=vkBindBufferMemory"
+      "LINKER:--wrap=vkMapMemory"
+      "LINKER:--wrap=vkUnmapMemory"
+      "LINKER:--wrap=vkFlushMappedMemoryRanges"
+      "LINKER:--wrap=vkInvalidateMappedMemoryRanges"
+      "LINKER:--wrap=vkBeginCommandBuffer"
+      "LINKER:--wrap=vkEndCommandBuffer"
+      "LINKER:--wrap=vkQueueSubmit"
+      "LINKER:--wrap=vkWaitSemaphores")
+    add_test(NAME lmflow_vulkan_exception_test COMMAND lmflow_vulkan_exception_test)
+    set_tests_properties(lmflow_vulkan_exception_test PROPERTIES SKIP_RETURN_CODE 77)
   endif()
 endif()
 

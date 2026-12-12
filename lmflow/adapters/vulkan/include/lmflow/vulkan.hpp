@@ -105,6 +105,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -128,6 +129,33 @@ inline size_t DtypeSize(int32_t dtype) {
 }
 
 namespace detail {
+
+/// 退出作用域时执行清理;清理本身不得抛出,避免异常展开/析构期间 terminate。
+template <typename F>
+class ScopeGuard {
+ public:
+  explicit ScopeGuard(F&& fn) : fn_(std::forward<F>(fn)) {}
+  ~ScopeGuard() noexcept {
+    if (!active_) return;
+    try {
+      fn_();
+    } catch (...) {
+      // 清理路径必须保持 noexcept;原始异常继续向外传播。
+    }
+  }
+  ScopeGuard(const ScopeGuard&) = delete;
+  ScopeGuard& operator=(const ScopeGuard&) = delete;
+  void Release() noexcept { active_ = false; }
+
+ private:
+  F fn_;
+  bool active_ = true;
+};
+
+template <typename F>
+auto MakeScopeGuard(F&& fn) {
+  return ScopeGuard<std::decay_t<F>>(std::forward<F>(fn));
+}
 
 inline size_t CheckedMultiply(size_t lhs, size_t rhs, const char* what) {
   if (rhs != 0 && lhs > std::numeric_limits<size_t>::max() / rhs) {
@@ -281,7 +309,24 @@ class Context {
   };
 
   /// 登记「等这个时间线值过了就能释放」。调用方须持有 submit_mutex()。
-  void RetireLocked(const Retired& retired) { retired_.push_back(retired); }
+  void RetireLocked(const Retired& retired) noexcept {
+    try {
+      retired_.push_back(retired);
+      return;
+    } catch (...) {
+      // 登记表分配失败:同步等待后直接处置;若等待也失败,宁可泄漏也不能在 GPU
+      // 仍使用时释放资源。该路径只发生在宿主内存耗尽等异常情况下。
+    }
+    if (retired.value != 0) {
+      VkSemaphoreWaitInfo wait{};
+      wait.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
+      wait.semaphoreCount = 1;
+      wait.pSemaphores = &timeline_;
+      wait.pValues = &retired.value;
+      if (vkWaitSemaphores(device_, &wait, UINT64_MAX) != VK_SUCCESS) return;
+    }
+    DisposeRetiredLocked(retired);
+  }
 
   /// 从 `pool` 里 best-fit 取一块容量 >= `bytes` 且满足 `match` 的空闲 buffer。命中返回 true
   /// 并写 `*out`(该 buffer 已出池、为本次调用私有,故调用方可在锁外映射/读写它 —— 它既不在
@@ -308,8 +353,14 @@ class Context {
   /// 超限时淘汰**容量最小的那一个** —— 有可能正是刚归还的这个,那也对。反过来(无条件丢掉
   /// 新来者、留住已有的那几个)在尺寸单调增长的负载下会让池彻底失效:池被一堆再也匹配不上的
   /// 小 buffer 占满,每个新的大 buffer 一归还就被销毁,于是既永不命中、又白占着内存。
-  void RecycleLocked(BufferPool& pool, const BufferSlot& slot) {
-    pool.slots.push_back(slot);
+  void RecycleLocked(BufferPool& pool, const BufferSlot& slot) noexcept {
+    try {
+      pool.slots.push_back(slot);
+    } catch (...) {
+      // 池只是优化;登记失败时直接销毁已完成资源,绝不能向析构路径抛出。
+      DestroySlot(slot);
+      return;
+    }
     pool.bytes += slot.capacity;
     while (pool.slots.size() > kMaxPooledSlots || pool.bytes > kMaxPooledBytes) {
       size_t smallest = 0;
@@ -345,6 +396,7 @@ class Context {
       return slot;
     }
     slot.capacity = bytes;
+    auto cleanup = detail::MakeScopeGuard([&] { DestroySlot(slot); });
     VkBufferCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
     info.size = bytes;
@@ -362,19 +414,20 @@ class Context {
     Check(vkAllocateMemory(device_, &allocate, nullptr, &slot.memory), "vkAllocateMemory");
     Check(vkBindBufferMemory(device_, slot.buffer, slot.memory, 0), "vkBindBufferMemory");
     ++staging_pool_.allocations;
+    cleanup.Release();
     return slot;
   }
 
   /// 登记「等 `value` 过了就把这块 staging **归还池**」(而非销毁),连同其一次性命令缓冲。
   /// 与 `RetireLocked` 同一套延迟回收,故归还也晚于所有在途工作。调用方须持有 submit_mutex()。
   void RetireStagingLocked(uint64_t value, VkCommandBuffer command_buffer,
-                           const BufferSlot& slot) {
+                           const BufferSlot& slot) noexcept {
     Retired retired;
     retired.value = value;
     retired.command_buffer = command_buffer;
     retired.slot = slot;
     retired.reclaim = Reclaim::kStaging;
-    retired_.push_back(retired);
+    RetireLocked(retired);
   }
 
   /// 从计算 buffer 池 best-fit 取一块容量 >= `bytes`、且 host 可见性与 `want_host_visible`
@@ -399,14 +452,14 @@ class Context {
   /// command buffer / descriptor set。与 `RetireLocked` 同一套延迟回收,故归还也晚于所有
   /// 在途工作。调用方须持有 submit_mutex()。
   void RetireImageLocked(uint64_t value, VkCommandBuffer command_buffer,
-                         VkDescriptorSet descriptor_set, const BufferSlot& slot) {
+                         VkDescriptorSet descriptor_set, const BufferSlot& slot) noexcept {
     Retired retired;
     retired.value = value;
     retired.command_buffer = command_buffer;
     retired.descriptor_set = descriptor_set;
     retired.slot = slot;
     retired.reclaim = Reclaim::kImage;
-    retired_.push_back(retired);
+    RetireLocked(retired);
   }
 
   /// 回收所有已完成的登记项。调用方须持有 submit_mutex()。
@@ -449,6 +502,7 @@ class Context {
     if (cached != programs_.end()) return cached->second;
 
     Program program;
+    auto cleanup = detail::MakeScopeGuard([&] { DestroyProgram(program); });
     VkShaderModuleCreateInfo module_info{};
     module_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
     module_info.codeSize = spirv_words * sizeof(uint32_t);
@@ -494,32 +548,58 @@ class Context {
                                    &program.pipeline),
           "vkCreateComputePipelines");
 
-    return programs_.emplace(std::move(key), program).first->second;
+    auto inserted = programs_.emplace(std::move(key), program);
+    if (!inserted.second) {
+      cleanup.Release();
+      DestroyProgram(program);
+      return inserted.first->second;
+    }
+    cleanup.Release();
+    return inserted.first->second;
   }
 
   /// 只分配命令缓冲(拷贝类提交不需要 descriptor set)。调用方须持有 submit_mutex()。
   void AllocateCommandLocked(VkCommandBuffer* command_buffer) {
+    *command_buffer = VK_NULL_HANDLE;
     VkCommandBufferAllocateInfo command_info{};
     command_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
     command_info.commandPool = command_pool_;
     command_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     command_info.commandBufferCount = 1;
-    Check(vkAllocateCommandBuffers(device_, &command_info, command_buffer),
+    VkCommandBuffer allocated = VK_NULL_HANDLE;
+    Check(vkAllocateCommandBuffers(device_, &command_info, &allocated),
           "vkAllocateCommandBuffers");
+    *command_buffer = allocated;
   }
 
   /// 分配命令缓冲与 descriptor set。调用方须持有 submit_mutex()。
   void AllocateLocked(VkDescriptorSetLayout set_layout, VkCommandBuffer* command_buffer,
                       VkDescriptorSet* descriptor_set) {
-    AllocateCommandLocked(command_buffer);
+    *command_buffer = VK_NULL_HANDLE;
+    *descriptor_set = VK_NULL_HANDLE;
+    VkCommandBuffer allocated_command = VK_NULL_HANDLE;
+    AllocateCommandLocked(&allocated_command);
+    auto cleanup = detail::MakeScopeGuard(
+        [&] { FreeDispatchLocked(allocated_command, VK_NULL_HANDLE); });
 
     VkDescriptorSetAllocateInfo set_alloc{};
     set_alloc.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
     set_alloc.descriptorPool = descriptor_pool_;
     set_alloc.descriptorSetCount = 1;
     set_alloc.pSetLayouts = &set_layout;
-    Check(vkAllocateDescriptorSets(device_, &set_alloc, descriptor_set),
+    VkDescriptorSet allocated = VK_NULL_HANDLE;
+    Check(vkAllocateDescriptorSets(device_, &set_alloc, &allocated),
           "vkAllocateDescriptorSets");
+    *command_buffer = allocated_command;
+    *descriptor_set = allocated;
+    cleanup.Release();
+  }
+
+  /// 释放一次性的 command buffer / descriptor set。调用方须持有 submit_mutex()。
+  void FreeDispatchLocked(VkCommandBuffer command_buffer,
+                          VkDescriptorSet descriptor_set) noexcept {
+    if (command_buffer) vkFreeCommandBuffers(device_, command_pool_, 1, &command_buffer);
+    if (descriptor_set) vkFreeDescriptorSets(device_, descriptor_pool_, 1, &descriptor_set);
   }
 
   /// 已签发的最大时间线值。任何**可能**引用某块显存的提交,其签发值都 ≤ 本值
@@ -560,6 +640,29 @@ class Context {
   }
 
  private:
+  void DestroyProgram(const Program& program) noexcept {
+    if (!device_) return;
+    if (program.pipeline) vkDestroyPipeline(device_, program.pipeline, nullptr);
+    if (program.pipeline_layout) vkDestroyPipelineLayout(device_, program.pipeline_layout, nullptr);
+    if (program.set_layout) vkDestroyDescriptorSetLayout(device_, program.set_layout, nullptr);
+    if (program.module) vkDestroyShaderModule(device_, program.module, nullptr);
+  }
+
+  void DisposeRetiredLocked(const Retired& retired) noexcept {
+    FreeDispatchLocked(retired.command_buffer, retired.descriptor_set);
+    switch (retired.reclaim) {
+      case Reclaim::kStaging:
+        if (retired.slot.buffer) RecycleLocked(staging_pool_, retired.slot);
+        break;
+      case Reclaim::kImage:
+        if (retired.slot.buffer) RecycleLocked(image_pool_, retired.slot);
+        break;
+      case Reclaim::kDestroy:
+        DestroySlot(retired.slot);
+        break;
+    }
+  }
+
   void Destroy() noexcept {
     if (device_) {
       vkDeviceWaitIdle(device_);
@@ -777,30 +880,19 @@ class Context {
     return timeline.timelineSemaphore == VK_TRUE;
   }
 
-  void ReclaimUpTo(uint64_t completed) {
-    size_t keep = 0;
-    for (size_t i = 0; i < retired_.size(); ++i) {
-      const Retired& entry = retired_[i];
-      if (entry.value > completed) {
-        retired_[keep++] = entry;
+  void ReclaimUpTo(uint64_t completed) noexcept {
+    size_t i = 0;
+    while (i < retired_.size()) {
+      if (retired_[i].value > completed) {
+        ++i;
         continue;
       }
-      if (entry.command_buffer) vkFreeCommandBuffers(device_, command_pool_, 1, &entry.command_buffer);
-      if (entry.descriptor_set) vkFreeDescriptorSets(device_, descriptor_pool_, 1, &entry.descriptor_set);
-      // 时间线已过 ⇒ GPU 用完了这块 buffer:归还池以复用,或直接销毁 —— 两者安全性同源。
-      switch (entry.reclaim) {
-        case Reclaim::kStaging:
-          if (entry.slot.buffer) RecycleLocked(staging_pool_, entry.slot);
-          break;
-        case Reclaim::kImage:
-          if (entry.slot.buffer) RecycleLocked(image_pool_, entry.slot);
-          break;
-        case Reclaim::kDestroy:
-          DestroySlot(entry.slot);
-          break;
-      }
+      // 先摘除再处置:即使池化分配失败,也不会留下「句柄已释放」的陈旧登记项。
+      Retired entry = retired_[i];
+      retired_[i] = retired_.back();
+      retired_.pop_back();
+      DisposeRetiredLocked(entry);
     }
-    retired_.resize(keep);
   }
 
   static constexpr uint32_t kMaxSets = 1024;
@@ -918,7 +1010,6 @@ class Image {
     const VkDeviceSize bytes = static_cast<VkDeviceSize>(byte_count);
 
     Image image;
-    image.context_ = context;
     image.dtype_ = dtype;
     image.ndim_ = ndim;
     for (int i = 0; i < ndim; ++i) image.shape_[i] = shape[i];
@@ -938,23 +1029,20 @@ class Image {
       context->ReclaimCompletedLocked();  // 先回收:把已完成的 buffer 归还池,便于下面复用
       return context->TryAcquireImageLocked(bytes, context->unified_memory(), &slot);
     }();
-    if (from_pool) {
-      image.buffer_ = slot.buffer;
-      image.memory_ = slot.memory;
-      image.capacity_ = slot.capacity;
-      image.type_index_ = slot.type_index;
-    } else {
+    if (!from_pool) {
+      slot.capacity = bytes;
+      auto cleanup = detail::MakeScopeGuard([&] { context->DestroySlot(slot); });
       VkBufferCreateInfo buffer_info{};
       buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
       buffer_info.size = bytes;
       buffer_info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                           VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
       buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-      Check(vkCreateBuffer(context->device(), &buffer_info, nullptr, &image.buffer_),
+      Check(vkCreateBuffer(context->device(), &buffer_info, nullptr, &slot.buffer),
             "vkCreateBuffer");
 
       VkMemoryRequirements requirements{};
-      vkGetBufferMemoryRequirements(context->device(), image.buffer_, &requirements);
+      vkGetBufferMemoryRequirements(context->device(), slot.buffer, &requirements);
       VkMemoryPropertyFlags want = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
       // 统一内存上按三档优先级挑,而不是碰运气,也不要求 cached 与 coherent 兼备:
       //
@@ -991,16 +1079,23 @@ class Image {
       allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
       allocate.allocationSize = requirements.size;
       allocate.memoryTypeIndex = type_index;
-      Check(vkAllocateMemory(context->device(), &allocate, nullptr, &image.memory_),
+      Check(vkAllocateMemory(context->device(), &allocate, nullptr, &slot.memory),
             "vkAllocateMemory");
-      Check(vkBindBufferMemory(context->device(), image.buffer_, image.memory_, 0),
+      Check(vkBindBufferMemory(context->device(), slot.buffer, slot.memory, 0),
             "vkBindBufferMemory");
       // capacity 记 **buffer 大小**(= bytes),不是 requirements.size。复用门槛按它判断,
       // 否则会把一个更小的 VkBuffer 当成更大的用 —— 详见 Context::BufferSlot 的注释。
-      image.capacity_ = bytes;
-      image.type_index_ = type_index;
+      slot.type_index = type_index;
       context->NoteImageAllocation();
+      cleanup.Release();
     }
+    // 只有分配 + 绑定全部成功后才把资源交给 Image;失败时局部 cleanup 直接销毁,
+    // 不会经过 Reset 把未绑定/半成品 buffer 放进可复用池。
+    image.buffer_ = slot.buffer;
+    image.memory_ = slot.memory;
+    image.capacity_ = slot.capacity;
+    image.type_index_ = slot.type_index;
+    image.context_ = context;
     // 三个标志都由**实际挑中的**内存类型推出,而不是由 unified_memory() 推断 ——
     // 落到第 ④ 档(纯 device-local)时 host_visible 必须是 false。
     const VkMemoryPropertyFlags picked = context->memory_type_flags(image.type_index_);
@@ -1053,32 +1148,41 @@ class Image {
   }
 
  private:
-  void Reset() {
+  void Reset() noexcept {
     if (!context_) return;
-    // 不做主机等待:把资源登记到延迟回收表,由后续提交顺带回收。计算 buffer 走
-    // RetireImageLocked —— 时间线值过后归还 Image 池复用而非销毁(一次性 command
-    // buffer / descriptor set 仍照常销毁)。
-    //
-    // 登记值必须是**已签发的最大时间线值**,而不是本 Image 自己的 ready_:统一内存路径的
-    // Upload 只做主机 memcpy、不提交,ready_ 保持 0,而读它的 dispatch 却可能仍在飞行 ——
-    // 若按 ready_=0 登记,ReclaimUpTo 会立刻 vkDestroyBuffer/vkFreeMemory,GPU 便读到已
-    // 释放的显存(表现为驱动 worker 线程段错误)。按最大签发值登记才覆盖所有在途引用。
-    Context::BufferSlot slot;
-    slot.buffer = buffer_;
-    slot.memory = memory_;
-    slot.capacity = capacity_;
-    slot.type_index = type_index_;
-    {
-      std::lock_guard<std::mutex> guard(context_->submit_mutex());
-      context_->RetireImageLocked(context_->last_issued_locked(), command_buffer_,
-                                  descriptor_set_, slot);
-      context_->ReclaimCompletedLocked();
+    try {
+      if (buffer_ == VK_NULL_HANDLE) {
+        context_.reset();
+        return;
+      }
+      // 不做主机等待:把资源登记到延迟回收表,由后续提交顺带回收。计算 buffer 走
+      // RetireImageLocked —— 时间线值过后归还 Image 池复用而非销毁(一次性 command
+      // buffer / descriptor set 仍照常销毁)。
+      //
+      // 登记值必须是**已签发的最大时间线值**,而不是本 Image 自己的 ready_:统一内存路径的
+      // Upload 只做主机 memcpy、不提交,ready_ 保持 0,而读它的 dispatch 却可能仍在飞行 ——
+      // 若按 ready_=0 登记,ReclaimUpTo 会立刻 vkDestroyBuffer/vkFreeMemory,GPU 便读到已
+      // 释放的显存(表现为驱动 worker 线程段错误)。按最大签发值登记才覆盖所有在途引用。
+      Context::BufferSlot slot;
+      slot.buffer = buffer_;
+      slot.memory = memory_;
+      slot.capacity = capacity_;
+      slot.type_index = type_index_;
+      {
+        std::lock_guard<std::mutex> guard(context_->submit_mutex());
+        context_->RetireImageLocked(context_->last_issued_locked(), command_buffer_,
+                                    descriptor_set_, slot);
+        context_->ReclaimCompletedLocked();
+      }
+      buffer_ = VK_NULL_HANDLE;
+      memory_ = VK_NULL_HANDLE;
+      command_buffer_ = VK_NULL_HANDLE;
+      descriptor_set_ = VK_NULL_HANDLE;
+      context_.reset();
+    } catch (...) {
+      // Destructors and noexcept move assignment cannot propagate mutex errors. Leak the
+      // handles instead of risking a partially retired image; device teardown reclaims them.
     }
-    buffer_ = VK_NULL_HANDLE;
-    memory_ = VK_NULL_HANDLE;
-    command_buffer_ = VK_NULL_HANDLE;
-    descriptor_set_ = VK_NULL_HANDLE;
-    context_.reset();
   }
 
   void MoveFrom(Image&& other) noexcept {
@@ -1139,6 +1243,7 @@ inline void CopyMapped(const std::shared_ptr<Context>& context, VkDeviceMemory m
                        void* host, size_t bytes, bool to_device, bool coherent) {
   void* mapped = nullptr;
   Check(vkMapMemory(context->device(), memory, 0, VK_WHOLE_SIZE, 0, &mapped), "vkMapMemory");
+  auto unmap = MakeScopeGuard([&] { vkUnmapMemory(context->device(), memory); });
   VkMappedMemoryRange range{};
   range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
   range.memory = memory;
@@ -1157,7 +1262,6 @@ inline void CopyMapped(const std::shared_ptr<Context>& context, VkDeviceMemory m
     }
     std::memcpy(host, mapped, bytes);
   }
-  vkUnmapMemory(context->device(), memory);
 }
 
 }  // namespace detail
@@ -1235,21 +1339,37 @@ inline Image Upload(const std::shared_ptr<Context>& context, const LMFlowBuffer&
   // 在真独显与 FORCE_STAGING 下每帧执行,池化避免每帧 vkCreateBuffer + vkAllocateMemory
   // (后者受 maxMemoryAllocationCount 限制),尺寸稳态时稳态零新分配。
   Context::BufferSlot staging;
+  bool staging_acquired = false;
+  VkCommandBuffer command_buffer = VK_NULL_HANDLE;
+  bool command_allocated = false;
+  uint64_t signalled = 0;
+  bool submitted = false;
+  bool retired = false;
+  auto cleanup = detail::MakeScopeGuard([&] {
+    if (retired) return;
+    std::lock_guard<std::mutex> guard(context->submit_mutex());
+    if (submitted) {
+      context->RetireStagingLocked(signalled, command_buffer, staging);
+    } else {
+      if (command_allocated) context->FreeDispatchLocked(command_buffer, VK_NULL_HANDLE);
+      if (staging_acquired) context->DestroySlot(staging);
+    }
+  });
   {
     std::lock_guard<std::mutex> guard(context->submit_mutex());
     context->ReclaimCompletedLocked();  // 先回收:把已完成的 staging 归还池,便于下面复用
     staging = context->AcquireStagingLocked(bytes);
+    staging_acquired = true;
   }
   // 锁外写 staging:此刻它已出池、尚未登记回收,是本次调用私有,无并发访问(历史上的
   // use-after-free 正出在「过早登记 + 锁外访问」,这里顺序相反,安全)。
   detail::CopyMapped(context, staging.memory, buffer.data, bytes, /*to_device=*/true,
                      /*coherent=*/true);  // staging 就是按 HOST_COHERENT 分配的
 
-  uint64_t signalled = 0;
   {
     std::lock_guard<std::mutex> guard(context->submit_mutex());
-    VkCommandBuffer command_buffer = VK_NULL_HANDLE;
     context->AllocateCommandLocked(&command_buffer);
+    command_allocated = true;
     VkCommandBufferBeginInfo begin{};
     begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -1259,7 +1379,9 @@ inline Image Upload(const std::shared_ptr<Context>& context, const LMFlowBuffer&
     vkCmdCopyBuffer(command_buffer, staging.buffer, image.buffer(), 1, &region);
     Check(vkEndCommandBuffer(command_buffer), "vkEndCommandBuffer");
     signalled = context->SubmitLocked(command_buffer, /*wait_value=*/0);
+    submitted = true;
     context->RetireStagingLocked(signalled, command_buffer, staging);
+    retired = true;
   }
   image.SetReady(signalled);
   return image;
@@ -1306,11 +1428,27 @@ inline Packet Download(const Image& image) {
   Context::BufferSlot staging;
   uint64_t signalled = 0;
   VkCommandBuffer command_buffer = VK_NULL_HANDLE;
+  bool staging_acquired = false;
+  bool command_allocated = false;
+  bool submitted = false;
+  bool retired = false;
+  auto cleanup = detail::MakeScopeGuard([&] {
+    if (retired) return;
+    std::lock_guard<std::mutex> guard(context->submit_mutex());
+    if (submitted) {
+      context->RetireStagingLocked(signalled, command_buffer, staging);
+    } else {
+      if (command_allocated) context->FreeDispatchLocked(command_buffer, VK_NULL_HANDLE);
+      if (staging_acquired) context->DestroySlot(staging);
+    }
+  });
   {
     std::lock_guard<std::mutex> guard(context->submit_mutex());
     context->ReclaimCompletedLocked();
     staging = context->AcquireStagingLocked(bytes);  // usage 含 TRANSFER_DST,可作拷贝目的
+    staging_acquired = true;
     context->AllocateCommandLocked(&command_buffer);
+    command_allocated = true;
     VkCommandBufferBeginInfo begin{};
     begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -1323,6 +1461,7 @@ inline Packet Download(const Image& image) {
     // 用默认的 COMPUTE_SHADER 会漏掉这次拷贝、读到半成品。见 SubmitLocked。
     signalled = context->SubmitLocked(command_buffer, /*wait_value=*/image.ready(),
                                       VK_PIPELINE_STAGE_TRANSFER_BIT);
+    submitted = true;
   }
 
   // GPU→CPU 边界:等这次回读拷贝完成,再读 staging。staging 已出池、尚未登记回收、且为本
@@ -1336,6 +1475,7 @@ inline Packet Download(const Image& image) {
   {
     std::lock_guard<std::mutex> guard(context->submit_mutex());
     context->RetireStagingLocked(signalled, command_buffer, staging);
+    retired = true;
     context->ReclaimCompletedLocked();
   }
   return packet;
@@ -1379,6 +1519,7 @@ inline Packet DownloadMapped(Packet image_packet) {
   // 整块映射,便于下面用 offset=0 + VK_WHOLE_SIZE 做缓存维护(无需管 nonCoherentAtomSize)。
   void* mapped = nullptr;
   Check(vkMapMemory(context->device(), memory, 0, VK_WHOLE_SIZE, 0, &mapped), "vkMapMemory");
+  auto unmap = detail::MakeScopeGuard([&] { vkUnmapMemory(context->device(), memory); });
   if (!coherent) {
     // 非 coherent 内存(Mali 唯一的缓存类型)必须先 invalidate,否则主机读到的是陈旧
     // 缓存行。这里只需做一次:GPU 已经写完(上面等过时间线),而交出的视图是 READONLY,
@@ -1405,14 +1546,17 @@ inline Packet DownloadMapped(Packet image_packet) {
   view.flags = LMFLOW_BUF_FLAG_READONLY;
 
   auto* state = new detail::MappedHandoff{context, memory, std::move(image_packet)};
+  auto cleanup = detail::MakeScopeGuard([&] {
+    vkUnmapMemory(context->device(), memory);
+    delete state;
+  });
+  unmap.Release();  // cleanup 现在负责 unmap + 删除未交接的 state
   Packet adopted = Packet::AdoptBuffer(view, detail::ReleaseMappedHandoff, state);
   if (adopted.IsEmpty()) {
     // 契约:失败时 release_fn 不会被调用,所有权仍归我们,自己收拾干净。
-    vkUnmapMemory(context->device(), memory);
-    state->memory = VK_NULL_HANDLE;
-    delete state;
     throw std::runtime_error("flow/vk: lmflow_packet_adopt_buffer rejected the mapped view");
   }
+  cleanup.Release();  // 成功后由 ReleaseMappedHandoff 负责 unmap
   return adopted;
 }
 
@@ -1496,6 +1640,9 @@ inline Image Enqueue(const Image& input, const DispatchSpec& spec, const uint32_
     std::lock_guard<std::mutex> guard(context->submit_mutex());
     context->ReclaimCompletedLocked();
     context->AllocateLocked(program.set_layout, &command_buffer, &descriptor_set);
+    auto dispatch_cleanup = detail::MakeScopeGuard([&] {
+      context->FreeDispatchLocked(command_buffer, descriptor_set);
+    });
 
     VkDescriptorBufferInfo buffers[2]{};
     buffers[0].buffer = input.buffer();
@@ -1528,9 +1675,10 @@ inline Image Enqueue(const Image& input, const DispatchSpec& spec, const uint32_
     Check(vkEndCommandBuffer(command_buffer), "vkEndCommandBuffer");
 
     signalled = context->SubmitLocked(command_buffer, input.ready());
+    output.SetReady(signalled);
+    output.RetainDispatch(command_buffer, descriptor_set);
+    dispatch_cleanup.Release();
   }
-  output.SetReady(signalled);
-  output.RetainDispatch(command_buffer, descriptor_set);
   return output;
 }
 
