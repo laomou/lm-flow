@@ -1389,7 +1389,10 @@ output_ports: ["out"]
         barrier.wait();
         sender.join().unwrap();
         canceller.join().unwrap();
-        graph.wait_done_timeout(Duration::from_secs(30)).unwrap();
+        assert!(matches!(
+            graph.wait_done_timeout(Duration::from_secs(30)),
+            Err(lmflow::Error::Cancelled)
+        ));
         while poller.try_next().is_some() {}
     }
 
