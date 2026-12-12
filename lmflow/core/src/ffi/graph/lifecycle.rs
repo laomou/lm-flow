@@ -65,7 +65,8 @@ pub unsafe extern "C" fn lmflow_graph_init_from_yaml_file(
         let Some(slot) = slot_ref(g) else {
             return fail(Error::InvalidArg("graph handle is null".into()));
         };
-        if slot.graph.is_some() {
+        let mut graph = slot.graph.lock().unwrap_or_else(|e| e.into_inner());
+        if graph.is_some() {
             return fail(Error::State("graph already initialized".into()));
         }
         let Some(p) = cstr(path) else {
