@@ -103,3 +103,70 @@ fn completed_output_remains_readable_after_graph_drop() {
     assert!(poller.next_result().unwrap().is_some());
     assert!(poller.next_result().unwrap().is_none());
 }
+
+
+static DROP_WORKER_ENTERED: std::sync::OnceLock<std::sync::Barrier> =
+    std::sync::OnceLock::new();
+static DROP_WORKER_RELEASE: std::sync::OnceLock<std::sync::Barrier> =
+    std::sync::OnceLock::new();
+static DROP_WORKER_CLOSE_TX: std::sync::OnceLock<std::sync::Mutex<Option<mpsc::Sender<()>>>> =
+    std::sync::OnceLock::new();
+
+#[derive(Default)]
+struct DropOnWorkerProbe;
+
+impl Kernel for DropOnWorkerProbe {
+    fn get_contract(c: &mut KernelContract) {
+        c.input_any(0);
+    }
+
+    fn process(&mut self, _: &mut KernelCtx) -> lmflow::Result<()> {
+        DROP_WORKER_ENTERED.get().unwrap().wait();
+        DROP_WORKER_RELEASE.get().unwrap().wait();
+        Ok(())
+    }
+
+    fn close(&mut self, _: &mut KernelCtx) -> lmflow::Result<()> {
+        if let Some(tx) = DROP_WORKER_CLOSE_TX.get().unwrap().lock().unwrap().as_ref() {
+            let _ = tx.send(());
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn dropping_last_graph_reference_on_worker_does_not_join_itself() {
+    use std::sync::Barrier;
+
+    DROP_WORKER_ENTERED.get_or_init(|| Barrier::new(2));
+    DROP_WORKER_RELEASE.get_or_init(|| Barrier::new(2));
+    let (close_tx, close_rx) = mpsc::channel();
+    *DROP_WORKER_CLOSE_TX
+        .get_or_init(|| std::sync::Mutex::new(None))
+        .lock()
+        .unwrap() = Some(close_tx);
+
+    register_kernel::<DropOnWorkerProbe>("DropOnWorkerProbe").unwrap();
+    let graph = common::graph_from_yaml(
+        "executors: [{name: worker, type: ThreadPoolExecutor, num_threads: 1}]
+nodes: [{kernel: DropOnWorkerProbe, executor: worker, input_ports: [in]}]
+input_ports: [in]",
+    )
+    .unwrap();
+    graph.start().unwrap();
+    graph
+        .input("in")
+        .unwrap()
+        .send(Packet::from_i64(1).at(Timestamp(0)))
+        .unwrap();
+
+    // Hold Process on the worker so the external Graph handle can be dropped
+    // while the worker's upgraded Arc is the final GraphInner reference.
+    DROP_WORKER_ENTERED.get().unwrap().wait();
+    drop(graph);
+    DROP_WORKER_RELEASE.get().unwrap().wait();
+
+    close_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("GraphInner must finish destruction after the worker releases its Arc");
+}

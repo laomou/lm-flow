@@ -306,8 +306,17 @@ impl ThreadPool {
                 .unwrap_or_else(|error| error.into_inner());
             std::mem::take(&mut *handles)
         };
+        let current_thread = std::thread::current().id();
         for handle in handles {
-            let _ = handle.join();
+            // The final GraphInner reference can be released by a worker after
+            // it finishes a task. In that case GraphInner::drop shuts this pool
+            // down from the worker itself; joining its own JoinHandle would
+            // deadlock (or fail with a platform error). Dropping that handle
+            // detaches the current thread, which will observe stop on its next
+            // queue iteration. All other workers are still joined normally.
+            if handle.thread().id() != current_thread {
+                let _ = handle.join();
+            }
         }
     }
 }
