@@ -23,6 +23,7 @@ struct QueuedTask {
 
 struct DelayedTask {
     deadline: Instant,
+    enqueued_at: Option<Instant>,
     task: Task,
 }
 
@@ -40,23 +41,26 @@ struct Shared {
 }
 
 impl Shared {
+    fn promote_due(&self, queue: &mut QueueState, now: Instant) {
+        while queue
+            .delayed
+            .first()
+            .is_some_and(|delayed| delayed.deadline <= now)
+        {
+            let delayed = queue.delayed.remove(0);
+            queue.ready.push_back(QueuedTask {
+                enqueued_at: delayed.enqueued_at,
+                task: delayed.task,
+            });
+        }
+    }
+
     /// 取一个任务;返回 `None` 表示「已关停且队列排空」。
     fn take(&self) -> Option<QueuedTask> {
         let mut queue = self.queue.lock().unwrap_or_else(|error| error.into_inner());
         loop {
             let now = Instant::now();
-            while queue
-                .delayed
-                .first()
-                .is_some_and(|delayed| delayed.deadline <= now)
-            {
-                let delayed = queue.delayed.remove(0);
-                queue.ready.push_back(QueuedTask {
-                    enqueued_at: self.stats.full().then_some(now),
-                    task: delayed.task,
-                });
-                self.stats.enqueued();
-            }
+            self.promote_due(&mut queue, now);
             if let Some(task) = queue.ready.pop_front() {
                 self.stats
                     .started(task.enqueued_at.map(|enqueued_at| enqueued_at.elapsed()));
@@ -217,7 +221,16 @@ impl ThreadPool {
             let index = queue
                 .delayed
                 .partition_point(|delayed| delayed.deadline <= deadline);
-            queue.delayed.insert(index, DelayedTask { deadline, task });
+            let enqueued_at = self.shared.stats.full().then_some(now);
+            queue.delayed.insert(
+                index,
+                DelayedTask {
+                    deadline,
+                    enqueued_at,
+                    task,
+                },
+            );
+            self.shared.stats.enqueued();
         }
         drop(queue);
         self.shared.cv.notify_one();
@@ -234,7 +247,12 @@ impl ThreadPool {
             .queue
             .lock()
             .unwrap_or_else(|error| error.into_inner());
+        let count = queue.delayed.len();
         queue.delayed.clear();
+        self.shared.stats.dropped(count);
+        if let Some(oldest) = queue.ready.iter().filter_map(|task| task.enqueued_at).min() {
+            self.shared.stats.reset_queued_since(oldest);
+        }
         drop(queue);
         self.shared.cv.notify_all();
     }
@@ -332,6 +350,58 @@ mod tests {
         let pool = ThreadPool::new("test", 2, vec![], 0);
         assert!(pool.submit(1));
         assert_eq!(pool.pending(), 1);
+    }
+
+    #[test]
+    fn delayed_tasks_are_counted_until_cleared() {
+        let pool = ThreadPool::new("test", 1, vec![], 0);
+        assert!(pool.submit_source_wake(7, 1, Duration::from_secs(60)));
+
+        let stats = pool.stats();
+        assert_eq!(pool.pending(), 1);
+        assert_eq!(stats.queued, 1);
+        assert_eq!(stats.peak_queued, 1);
+
+        pool.clear_delayed();
+        assert_eq!(pool.pending(), 0);
+        assert_eq!(pool.stats().queued, 0);
+    }
+
+    #[test]
+    fn clearing_delayed_tasks_keeps_ready_task_accounting() {
+        let pool = ThreadPool::new("test", 1, vec![], 0);
+        assert!(pool.submit(1));
+        assert!(pool.submit_source_wake(7, 1, Duration::from_secs(60)));
+
+        pool.clear_delayed();
+
+        assert_eq!(pool.pending(), 1);
+        assert_eq!(pool.stats().queued, 1);
+    }
+
+    #[test]
+    fn promoting_delayed_tasks_does_not_increment_queued_twice() {
+        let stats = ExecutorStats::new(StatsLevel::Full);
+        let shared = Shared {
+            queue: Mutex::new(QueueState::default()),
+            cv: Condvar::new(),
+            stop: AtomicBool::new(false),
+            stats,
+        };
+        let now = Instant::now();
+        let mut queue = QueueState::default();
+        queue.delayed.push(DelayedTask {
+            deadline: now,
+            enqueued_at: Some(now),
+            task: Task::WakeSource(7, 1),
+        });
+        shared.stats.enqueued();
+
+        shared.promote_due(&mut queue, now);
+
+        assert_eq!(shared.stats.queued(), 1);
+        assert_eq!(queue.ready.len(), 1);
+        assert_eq!(queue.ready[0].enqueued_at, Some(now));
     }
 
     #[test]
