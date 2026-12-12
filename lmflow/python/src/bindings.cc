@@ -1075,16 +1075,21 @@ class Graph {
   /// 显式关闭。幂等。**释放 GIL**:内部会 cancel + 等待工作线程收尾,
   /// 而工作线程可能正在回调 Python(需要 GIL)。
   void close() {
+    bool wait_for_close = false;
     {
       std::lock_guard<std::mutex> lock(call_mutex_);
       if (closed_) return;
       if (closing_) {
-        py::gil_scoped_release unlock;
-        std::unique_lock<std::mutex> wait_lock(call_mutex_);
-        call_cv_.wait(wait_lock, [this] { return closed_; });
-        return;
+        wait_for_close = true;
+      } else {
+        closing_ = true;
       }
-      closing_ = true;
+    }
+    if (wait_for_close) {
+      py::gil_scoped_release unlock;
+      std::unique_lock<std::mutex> wait_lock(call_mutex_);
+      call_cv_.wait(wait_lock, [this] { return closed_; });
+      return;
     }
 
     LMFlowGraph* handle = nullptr;
