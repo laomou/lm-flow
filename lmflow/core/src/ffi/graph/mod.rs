@@ -4,7 +4,9 @@
 //! 那里定义了整层的约定(catch_unwind 包裹、last_error、空指针检查、布局钉死)。
 #![allow(clippy::missing_safety_doc)]
 
+use std::collections::HashMap;
 use std::ffi::c_void;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::graph::{Graph, Poller, State};
 use crate::runtime;
@@ -36,24 +38,58 @@ pub struct GraphSlot {
     graph: std::sync::Mutex<Option<Graph>>,
 }
 
-unsafe fn slot<'a>(g: *mut LMFlowGraph) -> Option<&'a GraphSlot> {
-    if g.is_null() {
-        None
-    } else {
-        Some(&*(g as *const GraphSlot))
-    }
+fn graph_slots() -> &'static Mutex<HashMap<usize, Arc<GraphSlot>>> {
+    static SLOTS: OnceLock<Mutex<HashMap<usize, Arc<GraphSlot>>>> = OnceLock::new();
+    SLOTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-unsafe fn with_graph<F: FnOnce(&Graph) -> i32>(g: *mut LMFlowGraph, f: F) -> i32 {
+// Opaque handles are registry keys, never dereferenced. A call clones the slot's Arc
+// while holding the registry lock; free removes the key, then drops its Arc outside the
+// lock. In-flight calls therefore keep the slot alive without requiring caller-side
+// synchronization between graph operations and lmflow_graph_free.
+pub(super) fn new_slot() -> *mut LMFlowGraph {
+    let slot = Arc::new(GraphSlot::default());
+    let handle = Arc::as_ptr(&slot) as *mut LMFlowGraph;
+    graph_slots()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(handle as usize, slot);
+    handle
+}
+
+pub(super) fn free_slot(g: *mut LMFlowGraph) {
+    if g.is_null() {
+        return;
+    }
+    let slot = graph_slots()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(&(g as usize));
+    // Graph shutdown can join workers; never run it while holding the registry lock.
+    drop(slot);
+}
+
+fn slot(g: *mut LMFlowGraph) -> Option<Arc<GraphSlot>> {
+    if g.is_null() {
+        return None;
+    }
+    graph_slots()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&(g as usize))
+        .cloned()
+}
+
+fn with_graph<F: FnOnce(&Graph) -> i32>(g: *mut LMFlowGraph, f: F) -> i32 {
     match graph_of(g) {
         Some(gr) => f(&gr),
         None => fail(Error::State("graph not yet initialized".into())),
     }
 }
 
-// Return an owned Arc-backed snapshot so concurrent ABI calls never create aliased
-// mutable references to GraphSlot and operations outlive the short-lived slot lock.
-pub(super) unsafe fn graph_of(g: *mut LMFlowGraph) -> Option<Graph> {
+// Return an owned graph snapshot. The slot Arc and graph shutdown owner both outlive
+// the operation, even when another thread removes the opaque handle from the registry.
+pub(super) fn graph_of(g: *mut LMFlowGraph) -> Option<Graph> {
     let slot = slot(g)?;
     slot.graph.lock().ok()?.as_ref().map(Graph::snapshot)
 }

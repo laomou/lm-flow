@@ -7,7 +7,7 @@ pub extern "C" fn lmflow_graph_new() -> *mut LMFlowGraph {
         // 此处只分配空槽,真正建图在 init_from_yaml。
         // 顺便把错误状态清干净,免得调用方读到上一次遗留的 last_error。
         last_error::set("");
-        Box::into_raw(Box::new(GraphSlot::default())) as *mut LMFlowGraph
+        new_slot()
     })
 }
 
@@ -24,9 +24,9 @@ pub unsafe extern "C" fn lmflow_graph_free(g: *mut LMFlowGraph) {
         if g.is_null() {
             return;
         }
-        // Graph::drop cancels unfinished work and joins executors, while preserving
-        // the terminal status of an already completed graph for retained handles.
-        drop(Box::from_raw(g as *mut GraphSlot));
+        // Remove the registry entry. Any operation that already acquired the slot Arc
+        // can finish safely; new operations using this handle are rejected.
+        free_slot(g);
     });
 }
 

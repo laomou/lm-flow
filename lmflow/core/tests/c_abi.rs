@@ -9,12 +9,39 @@ mod common;
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
-    Arc, Once,
+    Arc, Barrier, Once,
 };
 
 use lmflow::ffi::*;
 use lmflow::packet::type_id;
 use lmflow::{register_kernel, Kernel, KernelContract, KernelCtx};
+
+#[test]
+fn graph_free_racing_with_c_abi_lookups_keeps_in_flight_slots_alive() {
+    for _ in 0..64 {
+        let graph = unsafe { lmflow_graph_new() };
+        assert!(!graph.is_null());
+
+        let handle = graph as usize;
+        let barrier = Arc::new(Barrier::new(2));
+        let worker_barrier = barrier.clone();
+        let worker = std::thread::spawn(move || {
+            let graph = handle as *mut LMFlowGraph;
+            // Ensure the worker has entered the C ABI before free races with later lookups.
+            let _ = unsafe { lmflow_graph_state(graph) };
+            worker_barrier.wait();
+            for _ in 0..256 {
+                let _ = unsafe { lmflow_graph_state(graph) };
+            }
+        });
+
+        barrier.wait();
+        unsafe { lmflow_graph_free(graph) };
+        worker.join().expect("concurrent graph lookup worker panicked");
+        // Once removed, the stale opaque value is only a registry key and resolves safely.
+        assert_eq!(unsafe { lmflow_graph_state(graph) }, 0);
+    }
+}
 
 #[derive(Default)]
 struct CAbiI64Pass;
