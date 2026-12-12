@@ -281,6 +281,18 @@ void TestAvioSeekBounds() {
                 0, &position) == AVERROR(EOVERFLOW),
             "AVIO seek should reject a base outside int64 range");
   }
+  size_t write_end = 0;
+  Require(lmflow::ffmpeg::CheckedAvioWriteEnd(5, 7, &write_end) == 0 &&
+              write_end == 12,
+          "AVIO write should accept a representable end offset");
+  Require(lmflow::ffmpeg::CheckedAvioWriteEnd(
+              std::numeric_limits<size_t>::max(), 1, &write_end) ==
+              AVERROR(EOVERFLOW),
+          "AVIO write should reject size_t addition overflow");
+  Require(lmflow::ffmpeg::CheckedAvioWriteEnd(
+              std::numeric_limits<size_t>::max(), 0, &write_end) == 0 &&
+              write_end == std::numeric_limits<size_t>::max(),
+          "AVIO write should accept a zero-length write at the maximum offset");
   std::printf("ffmpeg_graph_test: AVIO seek overflow boundaries passed\\n");
 }
 

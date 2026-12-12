@@ -69,6 +69,16 @@ inline int CheckedAvioSeekPosition(uint64_t base, int64_t offset,
   return 0;
 }
 
+inline int CheckedAvioWriteEnd(size_t position, size_t write_size,
+                                  size_t* end) {
+  if (!end) return AVERROR(EINVAL);
+  if (write_size > std::numeric_limits<size_t>::max() - position) {
+    return AVERROR(EOVERFLOW);
+  }
+  *end = position + write_size;
+  return 0;
+}
+
 inline bool CheckedMultiplyAdd(uint64_t a, uint64_t b, uint64_t c,
                                uint64_t* output) {
   if (a != 0 && b > std::numeric_limits<uint64_t>::max() / a) return false;
@@ -423,11 +433,11 @@ class MemoryOutput {
     if (!buffer || size < 0) return AVERROR(EINVAL);
     try {
       const size_t write_size = static_cast<size_t>(size);
-      if (write_size > std::numeric_limits<size_t>::max() - self->position_) {
-        return AVERROR(EOVERFLOW);
-      }
+      size_t end = 0;
+      const int end_result =
+          CheckedAvioWriteEnd(self->position_, write_size, &end);
+      if (end_result < 0) return end_result;
       if (self->position_ > self->bytes_.size()) self->bytes_.resize(self->position_);
-      const size_t end = self->position_ + write_size;
       if (end > self->bytes_.size()) self->bytes_.resize(end);
       std::memcpy(self->bytes_.data() + self->position_, buffer, static_cast<size_t>(size));
       self->position_ = end;
