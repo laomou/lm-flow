@@ -354,6 +354,382 @@ void TestAudioRoundTrip(const TempDir& dir) {
   std::printf("ffmpeg_graph_test: WAV <-> MP3 graph round-trip passed\n");
 }
 
+lmflow::ffmpeg::FramePtr MakeSyntheticFrame(
+    AVSampleFormat format, int sample_rate, uint64_t channel_mask,
+    int nb_samples, int64_t timestamp_us, float sample_value) {
+  auto frame = lmflow::ffmpeg::FramePtr(av_frame_alloc());
+  Require(frame != nullptr, "av_frame_alloc failed for synthetic audio frame");
+  frame->format = format;
+  frame->sample_rate = sample_rate;
+  frame->nb_samples = nb_samples;
+  frame->pts = timestamp_us;
+  frame->best_effort_timestamp = timestamp_us;
+  Require(av_channel_layout_from_mask(&frame->ch_layout, channel_mask) >= 0,
+          "av_channel_layout_from_mask failed for synthetic audio frame");
+  Require(av_frame_get_buffer(frame.get(), 0) >= 0,
+          "av_frame_get_buffer failed for synthetic audio frame");
+  const int bytes = av_get_bytes_per_sample(format);
+  Require(bytes > 0, "unsupported synthetic audio sample format");
+  const bool planar = av_sample_fmt_is_planar(format) != 0;
+  for (int i = 0; i < nb_samples; ++i) {
+    for (int channel = 0; channel < frame->ch_layout.nb_channels; ++channel) {
+      uint8_t* destination =
+          planar
+              ? frame->extended_data[channel] + static_cast<size_t>(i) * bytes
+              : frame->extended_data[0] +
+                    (static_cast<size_t>(i) * frame->ch_layout.nb_channels +
+                     static_cast<size_t>(channel)) *
+                        bytes;
+      Require(
+          lmflow::ffmpeg::WriteAudioSample(destination, format, sample_value),
+          "failed to fill synthetic audio frame");
+    }
+  }
+  return frame;
+}
+
+void RequireContiguousTimestamps(
+    const std::vector<lmflow::ffmpeg::AudioFrame>& frames, int sample_rate) {
+  Require(!frames.empty(), "cannot check timestamps for empty audio output");
+  int64_t samples = 0;
+  const int64_t origin = frames.front().timestamp_us;
+  for (const auto& frame : frames) {
+    Require(frame.sample_rate == sample_rate,
+            "timestamp check encountered an unexpected sample rate");
+    const int64_t expected =
+        origin + av_rescale_q(samples, AVRational{1, sample_rate},
+                              AVRational{1, 1000000});
+    Require(frame.timestamp_us == expected,
+            "audio output timestamps are not sample-contiguous");
+    samples += static_cast<int64_t>(frame.samples.size() / frame.channels);
+  }
+}
+
+int64_t AudioSampleCount(
+    const std::vector<lmflow::ffmpeg::AudioFrame>& frames) {
+  int64_t samples = 0;
+  for (const auto& frame : frames) {
+    Require(frame.channels > 0 &&
+                frame.samples.size() % static_cast<size_t>(frame.channels) == 0,
+            "synthetic audio output is not channel-aligned");
+    samples += static_cast<int64_t>(frame.samples.size() / frame.channels);
+  }
+  return samples;
+}
+
+void CollectPendingAndDrain(lmflow::ffmpeg::AudioDecoder* decoder,
+                            std::vector<lmflow::ffmpeg::AudioFrame>* frames,
+                            std::string* error) {
+  lmflow::ffmpeg::AudioFrame frame;
+  while (lmflow::ffmpeg::AudioDecoderTestAccess::PopPending(decoder, &frame)) {
+    frames->push_back(std::move(frame));
+  }
+  while (
+      lmflow::ffmpeg::AudioDecoderTestAccess::Drain(decoder, &frame, error)) {
+    frames->push_back(std::move(frame));
+  }
+  Require(error->empty(), "failed to drain synthetic audio decoder: " + *error);
+}
+
+void TestAudioDecoderResamplerTransitions() {
+  using lmflow::ffmpeg::AudioDecoder;
+  using lmflow::ffmpeg::AudioDecoderTestAccess;
+  using lmflow::ffmpeg::AudioFrame;
+  constexpr int kInputRate = 48000;
+  constexpr int kOutputRate = 8000;
+  constexpr int kSamples = 1024;
+  std::string error;
+
+  auto first_format_frame = MakeSyntheticFrame(
+      AV_SAMPLE_FMT_S16, kInputRate, AV_CH_LAYOUT_MONO, kSamples, 0, 0.25F);
+  auto second_format_frame = MakeSyntheticFrame(
+      AV_SAMPLE_FMT_S32, 44100, AV_CH_LAYOUT_MONO, kSamples, 21333, -0.25F);
+
+  AudioDecoder first_format_only;
+  AudioDecoderTestAccess::Configure(&first_format_only, kInputRate, 1,
+                                    kOutputRate, 1);
+  std::vector<AudioFrame> first_format_output;
+  AudioFrame output;
+  Require(AudioDecoderTestAccess::Convert(
+              &first_format_only, first_format_frame.get(), &output, &error),
+          "failed to convert first format segment: " + error);
+  first_format_output.push_back(std::move(output));
+  CollectPendingAndDrain(&first_format_only, &first_format_output, &error);
+
+  AudioDecoder second_format_only;
+  AudioDecoderTestAccess::Configure(&second_format_only, 44100, 1, kOutputRate,
+                                    1);
+  std::vector<AudioFrame> second_format_output;
+  Require(AudioDecoderTestAccess::Convert(
+              &second_format_only, second_format_frame.get(), &output, &error),
+          "failed to convert second format segment: " + error);
+  second_format_output.push_back(std::move(output));
+  CollectPendingAndDrain(&second_format_only, &second_format_output, &error);
+
+  AudioDecoder format_transition;
+  AudioDecoderTestAccess::Configure(&format_transition, kInputRate, 1,
+                                    kOutputRate, 1);
+  std::vector<AudioFrame> transition_output;
+  Require(AudioDecoderTestAccess::Convert(
+              &format_transition, first_format_frame.get(), &output, &error),
+          "failed to convert format transition input: " + error);
+  transition_output.push_back(std::move(output));
+  Require(AudioDecoderTestAccess::Convert(
+              &format_transition, second_format_frame.get(), &output, &error),
+          "failed to convert changed audio format: " + error);
+  transition_output.push_back(std::move(output));
+  CollectPendingAndDrain(&format_transition, &transition_output, &error);
+  const int64_t expected_format_samples =
+      AudioSampleCount(first_format_output) +
+      AudioSampleCount(second_format_output);
+  Require(AudioSampleCount(transition_output) == expected_format_samples,
+          "audio format change dropped delayed resampler samples");
+  RequireContiguousTimestamps(transition_output, kOutputRate);
+
+  auto first_layout_frame = MakeSyntheticFrame(
+      AV_SAMPLE_FMT_S16, kInputRate, AV_CH_LAYOUT_2POINT1, kSamples, 0, 0.2F);
+  auto second_layout_frame =
+      MakeSyntheticFrame(AV_SAMPLE_FMT_S16, kInputRate, AV_CH_LAYOUT_SURROUND,
+                         kSamples, 21333, -0.2F);
+  AudioDecoder layout_transition;
+  AudioDecoderTestAccess::Configure(&layout_transition, kInputRate, 3,
+                                    kOutputRate, 2);
+  std::vector<AudioFrame> layout_output;
+  Require(AudioDecoderTestAccess::Convert(
+              &layout_transition, first_layout_frame.get(), &output, &error),
+          "failed to convert first channel layout: " + error);
+  layout_output.push_back(std::move(output));
+  SwrContext* previous_resampler =
+      AudioDecoderTestAccess::Resampler(&layout_transition);
+  Require(AudioDecoderTestAccess::Convert(
+              &layout_transition, second_layout_frame.get(), &output, &error),
+          "failed to convert changed channel layout: " + error);
+  layout_output.push_back(std::move(output));
+  SwrContext* current_resampler =
+      AudioDecoderTestAccess::Resampler(&layout_transition);
+  Require(previous_resampler != nullptr && current_resampler != nullptr &&
+              previous_resampler != current_resampler,
+          "same-count channel layout change reused the stale resampler");
+  CollectPendingAndDrain(&layout_transition, &layout_output, &error);
+  Require(AudioSampleCount(layout_output) > 0,
+          "channel layout change produced no audio samples");
+  RequireContiguousTimestamps(layout_output, kOutputRate);
+
+  std::printf(
+      "ffmpeg_graph_test: resampler format/layout transitions passed\n");
+}
+
+void TestAudioDecoderTimestampDiscontinuity() {
+  using lmflow::ffmpeg::AudioDecoder;
+  using lmflow::ffmpeg::AudioDecoderTestAccess;
+  using lmflow::ffmpeg::AudioFrame;
+  constexpr int kInputRate = 48000;
+  constexpr int kOutputRate = 8000;
+  constexpr int kSamples = 1024;
+  constexpr int64_t kGapTimestampUs = 100000;
+  auto first_frame = MakeSyntheticFrame(AV_SAMPLE_FMT_S16, kInputRate,
+                                        AV_CH_LAYOUT_MONO, kSamples, 0, 0.25F);
+  auto second_frame =
+      MakeSyntheticFrame(AV_SAMPLE_FMT_S16, kInputRate, AV_CH_LAYOUT_MONO,
+                         kSamples, kGapTimestampUs, -0.25F);
+  std::string error;
+
+  auto convert_segment = [&](AVFrame* input, std::vector<AudioFrame>* output) {
+    AudioDecoder decoder;
+    AudioDecoderTestAccess::Configure(&decoder, kInputRate, 1, kOutputRate, 1);
+    AudioFrame converted;
+    Require(
+        AudioDecoderTestAccess::Convert(&decoder, input, &converted, &error),
+        "failed to convert discontinuity fixture segment: " + error);
+    output->push_back(std::move(converted));
+    CollectPendingAndDrain(&decoder, output, &error);
+  };
+  std::vector<AudioFrame> first_segment;
+  std::vector<AudioFrame> second_segment;
+  convert_segment(first_frame.get(), &first_segment);
+  convert_segment(second_frame.get(), &second_segment);
+
+  AudioDecoder decoder;
+  AudioDecoderTestAccess::Configure(&decoder, kInputRate, 1, kOutputRate, 1);
+  std::vector<AudioFrame> output;
+  AudioFrame converted;
+  Require(AudioDecoderTestAccess::Convert(&decoder, first_frame.get(),
+                                          &converted, &error),
+          "failed to convert first timestamp segment: " + error);
+  output.push_back(std::move(converted));
+  Require(AudioDecoderTestAccess::Convert(&decoder, second_frame.get(),
+                                          &converted, &error),
+          "failed to convert timestamp discontinuity: " + error);
+  output.push_back(std::move(converted));
+  CollectPendingAndDrain(&decoder, &output, &error);
+  const int64_t expected_samples =
+      AudioSampleCount(first_segment) + AudioSampleCount(second_segment);
+  Require(AudioSampleCount(output) == expected_samples,
+          "timestamp discontinuity lost or duplicated samples: got " +
+              std::to_string(AudioSampleCount(output)) + ", expected " +
+              std::to_string(expected_samples));
+
+  bool found_gap = false;
+  int64_t gap_origin_us = 0;
+  int64_t samples_after_gap = 0;
+  for (const auto& frame : output) {
+    if (!found_gap && frame.timestamp_us >= kGapTimestampUs) {
+      Require(frame.timestamp_us == kGapTimestampUs,
+              "timestamp discontinuity did not reset the output timeline");
+      found_gap = true;
+      gap_origin_us = frame.timestamp_us;
+    }
+    if (found_gap) {
+      const int64_t expected_timestamp =
+          gap_origin_us + av_rescale_q(samples_after_gap,
+                                       AVRational{1, kOutputRate},
+                                       AVRational{1, 1000000});
+      Require(frame.timestamp_us == expected_timestamp,
+              "audio timestamps are not contiguous after a discontinuity");
+      samples_after_gap += static_cast<int64_t>(frame.samples.size());
+    }
+  }
+  Require(found_gap,
+          "timestamp discontinuity fixture produced no post-gap audio");
+  std::printf("ffmpeg_graph_test: resampler timestamp discontinuity passed\n");
+}
+
+void TestAudioDecoderResampledTimestamps(const TempDir& dir) {
+  constexpr int kInputRate = 48000;
+  constexpr int kOutputRate = 8000;
+  constexpr int kInputFrames = 5000;
+  std::vector<int16_t> pcm(static_cast<size_t>(kInputFrames));
+  for (int i = 0; i < kInputFrames; ++i) {
+    const double phase = 2.0 * 3.14159265358979323846 * 440.0 * i / kInputRate;
+    pcm[static_cast<size_t>(i)] =
+        static_cast<int16_t>(12000.0 * std::sin(phase));
+  }
+  const fs::path wav_path = dir.path() / "resample-input.wav";
+  WriteWav(wav_path, kInputRate, 1, pcm);
+  const std::vector<uint8_t> wav_bytes = ReadFile(wav_path);
+
+  std::string error;
+  lmflow::ffmpeg::AudioDecoder decoder;
+  Require(decoder.OpenMemory(wav_bytes, kOutputRate, 0, &error),
+          "failed to open WAV resampler fixture: " + error);
+  int64_t total_samples = 0;
+  int64_t timestamp_origin_us = 0;
+  bool first_frame = true;
+  int output_frames = 0;
+  for (;;) {
+    lmflow::ffmpeg::AudioFrame frame;
+    bool eof = false;
+    Require(decoder.NextFrame(&frame, &eof, &error),
+            "failed to decode resampler fixture: " + error);
+    if (eof) break;
+    Require(frame.sample_rate == kOutputRate && frame.channels == 1,
+            "resampled audio frame has unexpected metadata");
+    if (first_frame) {
+      timestamp_origin_us = frame.timestamp_us;
+      first_frame = false;
+    }
+    const int64_t expected_timestamp =
+        timestamp_origin_us + av_rescale_q(total_samples,
+                                           AVRational{1, kOutputRate},
+                                           AVRational{1, 1000000});
+    Require(frame.timestamp_us == expected_timestamp,
+            "resampled audio timestamps are not sample-contiguous: got " +
+                std::to_string(frame.timestamp_us) + ", expected " +
+                std::to_string(expected_timestamp));
+    total_samples += static_cast<int64_t>(frame.samples.size());
+    ++output_frames;
+  }
+  const int64_t expected_samples =
+      av_rescale_rnd(kInputFrames, kOutputRate, kInputRate, AV_ROUND_UP);
+  const int64_t sample_difference = total_samples > expected_samples
+                                        ? total_samples - expected_samples
+                                        : expected_samples - total_samples;
+  Require(output_frames > 1,
+          "resampler fixture did not produce multiple output frames");
+  Require(sample_difference <= 2,
+          "resampler fixture lost or duplicated samples: got " +
+              std::to_string(total_samples) + ", expected " +
+              std::to_string(expected_samples));
+  std::printf("ffmpeg_graph_test: resampled timestamps and drain passed\n");
+}
+
+void TestAudioEncoderPacketTimestamps() {
+  constexpr int kSampleRate = 8000;
+  constexpr int kFrames = 5000;
+  lmflow::ffmpeg::AudioFrame input;
+  input.sample_rate = kSampleRate;
+  input.channels = 1;
+  input.samples.resize(static_cast<size_t>(kFrames));
+  for (int i = 0; i < kFrames; ++i) {
+    const double phase = 2.0 * 3.14159265358979323846 * 440.0 * i / kSampleRate;
+    input.samples[static_cast<size_t>(i)] =
+        static_cast<float>(0.25 * std::sin(phase));
+  }
+  std::string error;
+  lmflow::ffmpeg::AudioEncoder encoder(AV_CODEC_ID_MP3, "mp3");
+  Require(encoder.AddFrame(input, &error),
+          "failed to encode MP3 PTS fixture: " + error);
+  std::vector<uint8_t> mp3;
+  Require(encoder.Finish(&mp3, &error),
+          "failed to finish MP3 PTS fixture: " + error);
+
+  lmflow::ffmpeg::MemoryInput memory(mp3);
+  AVFormatContext* format = nullptr;
+  Require(memory.Open(&format, &error),
+          "failed to open MP3 PTS fixture: " + error);
+  lmflow::ffmpeg::FormatContextPtr format_holder(format);
+  const int stream_index =
+      av_find_best_stream(format, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
+  Require(stream_index >= 0, "MP3 PTS fixture has no audio stream");
+  AVStream* stream = format->streams[stream_index];
+  int64_t first_pts = AV_NOPTS_VALUE;
+  int64_t previous_end = AV_NOPTS_VALUE;
+  int packets = 0;
+  for (;;) {
+    lmflow::ffmpeg::PacketPtr packet(av_packet_alloc());
+    Require(packet != nullptr, "av_packet_alloc failed for MP3 PTS fixture");
+    const int result = av_read_frame(format, packet.get());
+    if (result == AVERROR_EOF) break;
+    Require(result >= 0, "failed to read MP3 PTS packet: " +
+                             lmflow::ffmpeg::AvError(result));
+    if (packet->stream_index != stream_index) continue;
+    Require(packet->pts != AV_NOPTS_VALUE && packet->duration > 0,
+            "MP3 packet has invalid timestamp or duration");
+    if (first_pts == AV_NOPTS_VALUE) first_pts = packet->pts;
+    if (previous_end != AV_NOPTS_VALUE) {
+      Require(packet->pts == previous_end,
+              "MP3 packet timestamps are not contiguous");
+    }
+    previous_end = packet->pts + packet->duration;
+    ++packets;
+  }
+  Require(packets >= 2, "MP3 PTS fixture produced fewer than two packets");
+  const int64_t duration_samples = av_rescale_q(
+      previous_end - first_pts, stream->time_base, AVRational{1, kSampleRate});
+  Require(duration_samples >= kFrames,
+          "MP3 packet timestamps advance by less than the frame sample count");
+  std::printf("ffmpeg_graph_test: audio encoder packet timestamps passed\n");
+}
+
+void TestMemoryOutputFlushError() {
+  std::string error;
+  lmflow::ffmpeg::MemoryOutput output;
+  Require(output.Open("mp3", &error), "failed to open MemoryOutput: " + error);
+  const uint8_t payload[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+  avio_write(output.context()->pb, payload, sizeof(payload));
+  Require(output.context()->pb->error == 0,
+          "failed to buffer MemoryOutput payload");
+  output.SetWriteFailureAfterForTest(0);
+  std::vector<uint8_t> bytes{0xAA};
+  Require(!output.Finish(&bytes, &error),
+          "MemoryOutput::Finish ignored the final AVIO write failure");
+  Require(error.find("avio_flush failed") != std::string::npos,
+          "MemoryOutput::Finish returned an unhelpful flush error: " + error);
+  Require(bytes.size() == 1 && bytes[0] == 0xAA,
+          "MemoryOutput::Finish replaced output after a failed flush");
+  std::printf("ffmpeg_graph_test: MemoryOutput final flush error passed\n");
+}
+
 std::vector<lmflow::ffmpeg::VideoFrame> MakeVideoFrames() {
   constexpr int kWidth = 32;
   constexpr int kHeight = 24;
@@ -591,8 +967,13 @@ int main(int argc, char** argv) {
       return 0;
     }
     TestAvioSeekBounds();
+    TestMemoryOutputFlushError();
     const TempDir dir;
     TestAudioRoundTrip(dir);
+    TestAudioDecoderResamplerTransitions();
+    TestAudioDecoderTimestampDiscontinuity();
+    TestAudioDecoderResampledTimestamps(dir);
+    TestAudioEncoderPacketTimestamps();
     TestVideoRoundTrip(dir);
     TestMediaMux(dir);
     return 0;

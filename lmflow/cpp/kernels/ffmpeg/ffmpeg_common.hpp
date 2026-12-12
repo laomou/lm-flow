@@ -415,8 +415,20 @@ class MemoryOutput {
 
   AVFormatContext* context() const { return context_; }
 
+  void SetWriteFailureAfterForTest(size_t bytes) {
+    write_failure_after_ = bytes;
+  }
+
   bool Finish(std::vector<uint8_t>* bytes, std::string* error) {
+    if (!bytes || !io_) {
+      if (error) *error = "output AVIO is not open";
+      return false;
+    }
     avio_flush(io_);
+    if (io_->error < 0) {
+      if (error) *error = "avio_flush failed: " + AvError(io_->error);
+      return false;
+    }
     bytes->swap(bytes_);
     return true;
   }
@@ -431,6 +443,7 @@ class MemoryOutput {
 #endif
     auto* self = static_cast<MemoryOutput*>(opaque);
     if (!buffer || size < 0) return AVERROR(EINVAL);
+    if (self->position_ >= self->write_failure_after_) return AVERROR(EIO);
     try {
       const size_t write_size = static_cast<size_t>(size);
       size_t end = 0;
@@ -475,6 +488,7 @@ class MemoryOutput {
 
   std::vector<uint8_t> bytes_;
   size_t position_ = 0;
+  size_t write_failure_after_ = std::numeric_limits<size_t>::max();
   AVFormatContext* context_ = nullptr;
   AVIOContext* io_ = nullptr;
 };

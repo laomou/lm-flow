@@ -24,6 +24,7 @@ namespace lmflow::ffmpeg_runtime {
 #define LMFLOW_FFMPEG_RUNTIME_DECLARE(name) inline decltype(&::name) name = nullptr;
 
 LMFLOW_FFMPEG_RUNTIME_DECLARE(av_channel_layout_copy)
+LMFLOW_FFMPEG_RUNTIME_DECLARE(av_channel_layout_compare)
 LMFLOW_FFMPEG_RUNTIME_DECLARE(av_channel_layout_default)
 LMFLOW_FFMPEG_RUNTIME_DECLARE(av_channel_layout_uninit)
 LMFLOW_FFMPEG_RUNTIME_DECLARE(av_dict_free)
@@ -108,6 +109,8 @@ const char* LastError();
 
 #ifndef LMFLOW_FFMPEG_RUNTIME_NO_ALIASES
 #define av_channel_layout_copy lmflow::ffmpeg_runtime::av_channel_layout_copy
+#define av_channel_layout_compare \
+  lmflow::ffmpeg_runtime::av_channel_layout_compare
 #define av_channel_layout_default lmflow::ffmpeg_runtime::av_channel_layout_default
 #define av_channel_layout_uninit lmflow::ffmpeg_runtime::av_channel_layout_uninit
 #define av_dict_free lmflow::ffmpeg_runtime::av_dict_free
