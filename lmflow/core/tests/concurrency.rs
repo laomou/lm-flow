@@ -1258,3 +1258,144 @@ output_ports: ["out"]
         "teardown must still release all in-flight payloads"
     );
 }
+
+
+/// Concurrent close must linearize with input sends: every send that returns
+/// Ok is delivered exactly once, and every send after close is rejected.
+/// The accepted set is intentionally nondeterministic; the invariant is not.
+#[test]
+fn concurrent_send_and_close_preserve_accepted_packets() {
+    let _acct = ACCOUNTING.lock().unwrap_or_else(|e| e.into_inner());
+    let base = ALIVE.load(Ordering::SeqCst);
+    init();
+
+    for round in 0..30 {
+        let graph = std::sync::Arc::new(
+            Graph::from_yaml(
+                r#"
+nodes:
+  - { name: "p", kernel: "PassThrough", input_ports: ["in"], output_ports: ["out"] }
+input_ports: ["in"]
+output_ports: ["out"]
+"#,
+            )
+            .unwrap(),
+        );
+        let poller = graph.add_poller("out").unwrap();
+        graph.start().unwrap();
+
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let accepted = std::sync::Arc::new(AtomicUsize::new(0));
+        let sender_graph = graph.clone();
+        let sender_barrier = barrier.clone();
+        let sender_accepted = accepted.clone();
+        let sender = std::thread::spawn(move || {
+            let input = sender_graph.input("in").unwrap();
+            sender_barrier.wait();
+            for i in 0..256i64 {
+                if input.send(tracked_packet(i as i32, i)).is_ok() {
+                    sender_accepted.fetch_add(1, Ordering::SeqCst);
+                } else {
+                    break;
+                }
+                if i % 8 == 0 {
+                    std::thread::yield_now();
+                }
+            }
+        });
+
+        let closer_graph = graph.clone();
+        let closer_barrier = barrier.clone();
+        let closer = std::thread::spawn(move || {
+            closer_barrier.wait();
+            closer_graph.close_input("in").unwrap();
+        });
+
+        barrier.wait();
+        sender.join().unwrap();
+        closer.join().unwrap();
+        graph.wait_done_timeout(Duration::from_secs(30)).unwrap();
+
+        let mut delivered = 0usize;
+        while poller.try_next().is_some() {
+            delivered += 1;
+        }
+        assert_eq!(
+            delivered,
+            accepted.load(Ordering::SeqCst),
+            "round {round}: each send accepted before/while close commits must be delivered once"
+        );
+
+        let input = graph.input("in").unwrap();
+        assert!(
+            input.send(tracked_packet(10_000, 10_000)).is_err(),
+            "round {round}: a send after close must be rejected"
+        );
+    }
+
+    assert_eq!(
+        ALIVE.load(Ordering::SeqCst),
+        base,
+        "concurrent send/close must release accepted and rejected external payloads"
+    );
+}
+
+/// Cancellation racing with producers may discard accepted in-flight work,
+/// but it must unblock the sender and release every external payload exactly once.
+#[test]
+fn concurrent_send_and_cancel_release_all_payloads() {
+    let _acct = ACCOUNTING.lock().unwrap_or_else(|e| e.into_inner());
+    let base = ALIVE.load(Ordering::SeqCst);
+    init();
+
+    for round in 0..20 {
+        let graph = std::sync::Arc::new(
+            Graph::from_yaml(
+                r#"
+nodes:
+  - { name: "p", kernel: "PassThrough", input_ports: ["in"], output_ports: ["out"] }
+input_ports: ["in"]
+output_ports: ["out"]
+"#,
+            )
+            .unwrap(),
+        );
+        let poller = graph.add_poller("out").unwrap();
+        graph.start().unwrap();
+
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let sender_graph = graph.clone();
+        let sender_barrier = barrier.clone();
+        let sender = std::thread::spawn(move || {
+            let input = sender_graph.input("in").unwrap();
+            sender_barrier.wait();
+            for i in 0..512i64 {
+                if input.send(tracked_packet(i as i32, i)).is_err() {
+                    break;
+                }
+                if i % 8 == 0 {
+                    std::thread::yield_now();
+                }
+            }
+        });
+
+        let cancel_graph = graph.clone();
+        let cancel_barrier = barrier.clone();
+        let canceller = std::thread::spawn(move || {
+            cancel_barrier.wait();
+            cancel_graph.cancel();
+        });
+
+        barrier.wait();
+        sender.join().unwrap();
+        canceller.join().unwrap();
+        graph.wait_done_timeout(Duration::from_secs(30)).unwrap();
+        while poller.try_next().is_some() {}
+    }
+
+    assert_eq!(
+        ALIVE.load(Ordering::SeqCst),
+        base,
+        "concurrent send/cancel must not leak or double-release external payloads"
+    );
+}
