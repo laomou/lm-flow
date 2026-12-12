@@ -1094,10 +1094,17 @@ class Graph {
 
     LMFlowGraph* handle = nullptr;
     {
+      {
+        std::lock_guard<std::mutex> lock(call_mutex_);
+        handle = g_;
+      }
       py::gil_scoped_release unlock;
+      // Cancel before waiting for leases: an active wait_done() may otherwise wait
+      // forever (for example, on work queued to a delegated executor) and prevent
+      // close from ever reaching the destructor that would cancel it.
+      if (handle) lmflow_graph_cancel(handle);
       std::unique_lock<std::mutex> lock(call_mutex_);
       call_cv_.wait(lock, [this] { return active_calls_ == 0; });
-      handle = g_;
       lock.unlock();
       if (handle) {
         // Rust serializes callback invocation and replacement under its callback mutex.
