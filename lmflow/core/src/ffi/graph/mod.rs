@@ -59,7 +59,7 @@ pub(super) fn new_slot() -> *mut LMFlowGraph {
     };
     let slot = Arc::new(GraphSlot::default());
     // The pointer is an opaque, monotonically unique token; it is never dereferenced.
-    let handle = handle_id as *mut LMFlowGraph;
+    let handle = std::ptr::without_provenance_mut::<LMFlowGraph>(handle_id);
     graph_slots()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
