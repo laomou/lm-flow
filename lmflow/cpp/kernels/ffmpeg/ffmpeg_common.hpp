@@ -50,6 +50,35 @@ inline std::string AvError(int code) {
   return buffer;
 }
 
+// Convert an AVIO seek base + signed offset without signed or size_t overflow.
+// FFmpeg invokes these callbacks while parsing and muxing media; offsets may be
+// derived from untrusted timestamps/container indexes.
+inline int CheckedAvioSeekPosition(uint64_t base, int64_t offset,
+                                   size_t* position) {
+  if (!position || base > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+    return AVERROR(EOVERFLOW);
+  }
+  const int64_t signed_base = static_cast<int64_t>(base);
+  if (offset < -signed_base) return AVERROR(EINVAL);
+  if (offset > std::numeric_limits<int64_t>::max() - signed_base) {
+    return AVERROR(EOVERFLOW);
+  }
+  const uint64_t next = static_cast<uint64_t>(signed_base + offset);
+  if (next > std::numeric_limits<size_t>::max()) return AVERROR(EOVERFLOW);
+  *position = static_cast<size_t>(next);
+  return 0;
+}
+
+inline int CheckedAvioWriteEnd(size_t position, size_t write_size,
+                                  size_t* end) {
+  if (!end) return AVERROR(EINVAL);
+  if (write_size > std::numeric_limits<size_t>::max() - position) {
+    return AVERROR(EOVERFLOW);
+  }
+  *end = position + write_size;
+  return 0;
+}
+
 inline bool CheckedMultiplyAdd(uint64_t a, uint64_t b, uint64_t c,
                                uint64_t* output) {
   if (a != 0 && b > std::numeric_limits<uint64_t>::max() / a) return false;
@@ -321,25 +350,25 @@ class MemoryInput {
 
   static int64_t Seek(void* opaque, int64_t offset, int whence) {
     auto* self = static_cast<MemoryInput*>(opaque);
-    if (whence == AVSEEK_SIZE) return static_cast<int64_t>(self->bytes_.size());
-    int64_t base = 0;
-    switch (whence) {
-      case SEEK_SET:
-        base = 0;
-        break;
-      case SEEK_CUR:
-        base = static_cast<int64_t>(self->position_);
-        break;
-      case SEEK_END:
-        base = static_cast<int64_t>(self->bytes_.size());
-        break;
-      default:
-        return AVERROR(EINVAL);
+    whence &= ~AVSEEK_FORCE;
+    if (whence == AVSEEK_SIZE) {
+      if (static_cast<uint64_t>(self->bytes_.size()) >
+          static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+        return AVERROR(EOVERFLOW);
+      }
+      return static_cast<int64_t>(self->bytes_.size());
     }
-    if (offset < -base) return AVERROR(EINVAL);
-    const uint64_t next = static_cast<uint64_t>(base + offset);
-    if (next > std::numeric_limits<size_t>::max()) return AVERROR(EOVERFLOW);
-    self->position_ = static_cast<size_t>(next);
+    uint64_t base = 0;
+    switch (whence) {
+      case SEEK_SET: base = 0; break;
+      case SEEK_CUR: base = self->position_; break;
+      case SEEK_END: base = self->bytes_.size(); break;
+      default: return AVERROR(EINVAL);
+    }
+    size_t next = 0;
+    const int result = CheckedAvioSeekPosition(base, offset, &next);
+    if (result < 0) return result;
+    self->position_ = next;
     return static_cast<int64_t>(self->position_);
   }
 
@@ -403,12 +432,18 @@ class MemoryOutput {
     auto* self = static_cast<MemoryOutput*>(opaque);
     if (!buffer || size < 0) return AVERROR(EINVAL);
     try {
+      const size_t write_size = static_cast<size_t>(size);
+      size_t end = 0;
+      const int end_result =
+          CheckedAvioWriteEnd(self->position_, write_size, &end);
+      if (end_result < 0) return end_result;
       if (self->position_ > self->bytes_.size()) self->bytes_.resize(self->position_);
-      const size_t end = self->position_ + static_cast<size_t>(size);
       if (end > self->bytes_.size()) self->bytes_.resize(end);
       std::memcpy(self->bytes_.data() + self->position_, buffer, static_cast<size_t>(size));
       self->position_ = end;
       return size;
+    } catch (const std::length_error&) {
+      return AVERROR(EOVERFLOW);
     } catch (const std::bad_alloc&) {
       return AVERROR(ENOMEM);
     }
@@ -416,25 +451,25 @@ class MemoryOutput {
 
   static int64_t Seek(void* opaque, int64_t offset, int whence) {
     auto* self = static_cast<MemoryOutput*>(opaque);
-    if (whence == AVSEEK_SIZE) return static_cast<int64_t>(self->bytes_.size());
-    int64_t base = 0;
-    switch (whence) {
-      case SEEK_SET:
-        base = 0;
-        break;
-      case SEEK_CUR:
-        base = static_cast<int64_t>(self->position_);
-        break;
-      case SEEK_END:
-        base = static_cast<int64_t>(self->bytes_.size());
-        break;
-      default:
-        return AVERROR(EINVAL);
+    whence &= ~AVSEEK_FORCE;
+    if (whence == AVSEEK_SIZE) {
+      if (static_cast<uint64_t>(self->bytes_.size()) >
+          static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+        return AVERROR(EOVERFLOW);
+      }
+      return static_cast<int64_t>(self->bytes_.size());
     }
-    if (offset < -base) return AVERROR(EINVAL);
-    const uint64_t next = static_cast<uint64_t>(base + offset);
-    if (next > std::numeric_limits<size_t>::max()) return AVERROR(EOVERFLOW);
-    self->position_ = static_cast<size_t>(next);
+    uint64_t base = 0;
+    switch (whence) {
+      case SEEK_SET: base = 0; break;
+      case SEEK_CUR: base = self->position_; break;
+      case SEEK_END: base = self->bytes_.size(); break;
+      default: return AVERROR(EINVAL);
+    }
+    size_t next = 0;
+    const int result = CheckedAvioSeekPosition(base, offset, &next);
+    if (result < 0) return result;
+    self->position_ = next;
     return static_cast<int64_t>(self->position_);
   }
 
