@@ -838,7 +838,7 @@ void lmflow_graph_resume(LMFlowGraph*);
 
 /* 图级错误描述。注意 lmflow_last_error() 是**线程局部**的:算子在引擎工作线程上
  * 失败时,其错误文本不会出现在宿主线程的 lmflow_last_error() 里。要拿到那条信息,
- * 用本函数(返回值生命周期至下次对同一 graph 调用本函数)。 */
+ * 用本函数。返回值复制到调用线程的缓冲,生命周期至本线程下次调用本函数,不得 free。 */
 const char* lmflow_graph_last_error(LMFlowGraph*);
 
 /* ---------- 全局水位:内部边与 Poller 队列的统计 ----------

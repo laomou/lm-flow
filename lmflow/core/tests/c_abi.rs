@@ -17,6 +17,19 @@ use lmflow::packet::type_id;
 use lmflow::{register_kernel, Kernel, KernelContract, KernelCtx};
 
 #[test]
+fn graph_last_error_buffer_survives_concurrent_graph_free() {
+    let graph = lmflow_graph_new();
+    assert!(!graph.is_null());
+    let error = unsafe { lmflow_graph_last_error(graph) };
+    assert!(!error.is_null());
+    let snapshot = unsafe { CStr::from_ptr(error) }.to_owned();
+
+    unsafe { lmflow_graph_free(graph) };
+
+    assert_eq!(unsafe { CStr::from_ptr(error) }.to_bytes(), snapshot.to_bytes());
+}
+
+#[test]
 fn graph_free_racing_with_c_abi_lookups_keeps_in_flight_slots_alive() {
     register_test_kernels();
     let yaml = CString::new(
