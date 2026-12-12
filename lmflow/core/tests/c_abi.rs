@@ -152,7 +152,10 @@ struct AdoptedBufferOwner {
 }
 
 struct SendPacket(LMFlowPacket);
+// Engine-held packets are immutable from the C ABI's perspective and PacketBody
+// uses internal synchronization, so shared test handles may be read concurrently.
 unsafe impl Send for SendPacket {}
+unsafe impl Sync for SendPacket {}
 
 impl SendPacket {
     unsafe fn drop_packet(self) {
@@ -880,29 +883,31 @@ fn packet_clone_is_safe_when_shared_across_threads() {
         let mut original = lmflow_packet_from_i64(42, 7);
         const THREADS: usize = 16;
         const CLONES_PER_THREAD: usize = 128;
-        let mut workers = Vec::new();
+        let source = SendPacket(original);
+        let barrier = std::sync::Barrier::new(THREADS);
 
-        for _ in 0..THREADS {
-            let source = SendPacket(original);
-            workers.push(std::thread::spawn(move || unsafe {
-                let mut clones = Vec::with_capacity(CLONES_PER_THREAD);
-                for _ in 0..CLONES_PER_THREAD {
-                    let clone = lmflow_packet_clone(&source.0);
-                    assert!(!clone.owner.is_null(), "{}", last_error());
-                    clones.push(clone);
-                }
-                for mut clone in clones {
-                    let mut value = 0i64;
-                    assert!(lmflow_packet_as_i64(&clone, &mut value));
-                    assert_eq!(value, 42);
-                    lmflow_packet_drop(&mut clone);
-                }
-            }));
-        }
+        std::thread::scope(|scope| {
+            for _ in 0..THREADS {
+                let source = &source;
+                let barrier = &barrier;
+                scope.spawn(move || {
+                    barrier.wait();
+                    let mut clones = Vec::with_capacity(CLONES_PER_THREAD);
+                    for _ in 0..CLONES_PER_THREAD {
+                        let clone = lmflow_packet_clone(&source.0);
+                        assert!(!clone.owner.is_null(), "{}", last_error());
+                        clones.push(clone);
+                    }
+                    for mut clone in clones {
+                        let mut value = 0i64;
+                        assert!(lmflow_packet_as_i64(&clone, &mut value));
+                        assert_eq!(value, 42);
+                        lmflow_packet_drop(&mut clone);
+                    }
+                });
+            }
+        });
 
-        for worker in workers {
-            worker.join().unwrap();
-        }
         let mut value = 0i64;
         assert!(lmflow_packet_as_i64(&original, &mut value));
         assert_eq!(value, 42);
