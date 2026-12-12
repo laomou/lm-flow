@@ -45,7 +45,11 @@ unsafe fn slot_ref<'a>(g: *mut LMFlowGraph) -> Option<&'a GraphSlot> {
 
 unsafe fn graph_snapshot(g: *mut LMFlowGraph) -> Option<Graph> {
     let slot = slot_ref(g)?;
-    slot.graph.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(Graph::snapshot)
+    slot.graph
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(Graph::snapshot)
 }
 
 unsafe fn with_graph<F: FnOnce(&Graph) -> i32>(g: *mut LMFlowGraph, f: F) -> i32 {
