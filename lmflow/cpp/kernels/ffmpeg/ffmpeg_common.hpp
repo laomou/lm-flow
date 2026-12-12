@@ -432,6 +432,8 @@ class MemoryOutput {
       std::memcpy(self->bytes_.data() + self->position_, buffer, static_cast<size_t>(size));
       self->position_ = end;
       return size;
+    } catch (const std::length_error&) {
+      return AVERROR(EOVERFLOW);
     } catch (const std::bad_alloc&) {
       return AVERROR(ENOMEM);
     }
