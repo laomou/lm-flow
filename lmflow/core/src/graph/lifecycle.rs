@@ -14,6 +14,12 @@ impl Graph {
         self.inner.reset()
     }
 
+    /// Wait for normal completion or cancellation-driven shutdown.
+    ///
+    /// An unfinished graph with open inputs returns an open-input `State` error.
+    /// For an unfinished graph, if `cancel()` completed before this call, forced
+    /// shutdown instead finishes with `Error::Cancelled`; a concurrent cancel may
+    /// linearize on either side of the open-input check.
     pub fn wait_done(&self) -> Result<()> {
         self.inner.wait_done(None)
     }

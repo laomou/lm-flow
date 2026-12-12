@@ -1339,6 +1339,30 @@ output_ports: ["out"]
     );
 }
 
+/// Once `cancel()` has returned, a later `wait_done` must report cancellation
+/// even when graph inputs are still open.
+#[test]
+fn cancel_before_wait_done_with_open_input_returns_cancelled() {
+    init();
+    let graph = Graph::from_yaml(
+        r#"
+nodes:
+  - { name: "p", kernel: "PassThrough", input_ports: ["in"], output_ports: ["out"] }
+input_ports: ["in"]
+output_ports: ["out"]
+"#,
+    )
+    .unwrap();
+    graph.start().unwrap();
+
+    graph.cancel();
+    let result = graph.wait_done_timeout(Duration::from_secs(1));
+    assert!(
+        matches!(result, Err(lmflow::Error::Cancelled)),
+        "wait_done after cancel returned {result:?}"
+    );
+}
+
 /// Cancellation racing with producers may discard accepted in-flight work,
 /// but it must unblock the sender and release every external payload exactly once.
 #[test]
@@ -1388,10 +1412,11 @@ output_ports: ["out"]
         barrier.wait();
         sender.join().unwrap();
         canceller.join().unwrap();
-        assert!(matches!(
-            graph.wait_done_timeout(Duration::from_secs(30)),
-            Err(lmflow::Error::Cancelled)
-        ));
+        let result = graph.wait_done_timeout(Duration::from_secs(30));
+        assert!(
+            matches!(result, Err(lmflow::Error::Cancelled)),
+            "wait_done after joined cancellation returned {result:?}"
+        );
         while poller.try_next().is_some() {}
     }
 

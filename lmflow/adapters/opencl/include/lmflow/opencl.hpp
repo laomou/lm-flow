@@ -139,6 +139,9 @@ class Context {
 
   cl_context context() const { return context_; }
   cl_device_id device() const { return device_; }
+  /// The adapter's in-order queue. Custom consumers should enqueue on this queue;
+  /// if they use another queue, they must guarantee all commands complete before
+  /// the last Image reference is released. The adapter does not track external queues.
   cl_command_queue queue() const { return queue_; }
 
   /// 设备是否与主机共享内存(ARM/Adreno/Mali 等集成 GPU 为真)。
@@ -380,6 +383,9 @@ class Context {
 /// `ready` 是生产者的同步点:消费者应把它放进 wait list(设备侧等待,CPU 不阻塞),
 /// 只有 Download 才做主机侧等待。
 ///
+/// buffer 池复用依赖单一 in-order `Context::queue()` 的顺序。使用其他队列的消费者必须
+/// 自行保证命令在最后一个 Image 引用释放前完成;adapter 不跟踪外部队列或外部消费者事件。
+///
 /// 移动语义,不可复制 —— 一个 Image 唯一拥有其 cl_mem。扇出时引擎按引用共享同一个
 /// payload(只读),不会复制,所以「参考帧喂给多个消费者」是零拷贝的。
 class Image {
@@ -460,10 +466,12 @@ class Image {
 
   bool valid() const { return mem_ != nullptr; }
   const std::shared_ptr<Context>& context() const { return context_; }
+  /// Raw buffer handle. Any custom consumer must follow the queue/completion contract above.
   cl_mem mem() const { return mem_; }
   /// 本 buffer 是否以 CL_MEM_ALLOC_HOST_PTR 分配(即可走零拷贝下载)。
   bool host_mapped() const { return host_mapped_; }
-  /// 生产者同步点;可能为 null(表示无需等待)。
+  /// 生产者同步点;可能为 null(表示无需等待)。外部队列消费者应自行等待此事件,
+  /// 并保证命令完成后才释放最后一个 Image 引用。
   cl_event ready() const { return ready_; }
   /// 映射释放失败时禁止把仍被映射的 buffer 归还池,只能直接释放 cl_mem。
   void DisableRecycling() const noexcept { recycle_on_reset_.store(false, std::memory_order_relaxed); }

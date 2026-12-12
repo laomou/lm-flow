@@ -110,6 +110,19 @@ Audio metadata keys are `audio.sample_rate`, `audio.channels`, and
 `video.height`, `video.fps_num`, `video.fps_den`, and
 `video.pixel_format=rgb24`.
 
+### Timestamp semantics
+
+`AudioEncode` concatenates PCM samples in arrival order. Input packet timestamps,
+gaps, overlaps, and nonzero timeline origins are not preserved; the encoded audio
+timeline starts at zero. MP3 encoder delay and padding can make decoded timestamps
+start after zero and extend the duration beyond the input sample count.
+
+`VideoEncode` encodes frames in arrival order at a constant frame rate derived from
+`video.fps_num` / `video.fps_den`. Input presentation timestamps and gaps are not
+preserved; output starts at zero. Transcoding variable-frame-rate input therefore
+produces constant-frame-rate output. Timestamp-preserving or gap-preserving encoding
+is not currently supported.
+
 ## Run
 
 Run from this directory, or use absolute paths. Unlike `FileSource` and
