@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -105,6 +106,152 @@ lmflow::Packet HostPacket(std::vector<float>* host) {
   return lmflow::Packet::Adopt(lmflow_packet_from_buffer(&source, /*timestamp=*/0));
 }
 
+template <typename F>
+bool RejectsInvalidArgument(F fn) {
+  try {
+    fn();
+  } catch (const std::invalid_argument&) {
+    return true;
+  }
+  return false;
+}
+
+int TestDispatchPlanValidation() {
+  VkPhysicalDeviceLimits limits{};
+  limits.maxComputeWorkGroupSize[0] = 1024;
+  limits.maxComputeWorkGroupSize[1] = 1024;
+  limits.maxComputeWorkGroupSize[2] = 64;
+  limits.maxComputeWorkGroupInvocations = 1024;
+  limits.maxComputeWorkGroupCount[0] = 65535;
+  limits.maxComputeWorkGroupCount[1] = 65535;
+  limits.maxComputeWorkGroupCount[2] = 65535;
+
+  lmflow::vk::DispatchSpec spec;
+  spec.local_size[0] = 64;
+  lmflow::vk::detail::DispatchPlan plan =
+      lmflow::vk::detail::PlanDispatch(spec, 129, limits);
+  CHECK(plan.groups[0] == 3);
+  CHECK(plan.groups[1] == 1 && plan.groups[2] == 1);
+
+  // work_dim must be validated before it is used to index the three-element arrays.
+  spec.work_dim = -1;
+  CHECK(RejectsInvalidArgument([&] {
+    (void)lmflow::vk::detail::PlanDispatch(spec, 1, limits);
+  }));
+  spec.work_dim = 4;
+  CHECK(RejectsInvalidArgument([&] {
+    (void)lmflow::vk::detail::PlanDispatch(spec, 1, limits);
+  }));
+
+  // The default 1-D dispatch cannot represent an empty or wider-than-uint32 output.
+  spec.work_dim = 0;
+  CHECK(RejectsInvalidArgument([&] {
+    (void)lmflow::vk::detail::PlanDispatch(spec, 0, limits);
+  }));
+  CHECK(RejectsInvalidArgument([&] {
+    (void)lmflow::vk::detail::PlanDispatch(
+        spec, static_cast<uint64_t>(UINT32_MAX) + 1, limits);
+  }));
+  CHECK(RejectsInvalidArgument([&] {
+    (void)lmflow::vk::detail::PlanDispatch(
+        spec, static_cast<uint64_t>(UINT32_MAX) * 2 + 1, limits);
+  }));
+  const int64_t wide_shape[] = {static_cast<int64_t>(UINT32_MAX) + 1};
+  CHECK(RejectsInvalidArgument([&] {
+    (void)lmflow::vk::detail::DefaultDispatchOutputElements(wide_shape, 1);
+  }));
+  const int64_t product_overflow_shape[] = {65536, 65536};
+  CHECK(RejectsInvalidArgument([&] {
+    (void)lmflow::vk::detail::DefaultDispatchOutputElements(product_overflow_shape, 2);
+  }));
+  const int64_t max_shape[] = {static_cast<int64_t>(UINT32_MAX)};
+  CHECK(lmflow::vk::detail::DefaultDispatchOutputElements(max_shape, 1) == UINT32_MAX);
+  const int64_t zero_shape[] = {0};
+  CHECK(RejectsInvalidArgument([&] {
+    (void)lmflow::vk::detail::DefaultDispatchOutputElements(zero_shape, 1);
+  }));
+
+  // Explicit dimensions ignore inactive entries (and the default output count).
+  spec.work_dim = 1;
+  spec.global[0] = 1;
+  spec.local_size[0] = 1;
+  spec.global[1] = 0;
+  spec.local_size[1] = 0;
+  spec.global[2] = 0;
+  spec.local_size[2] = 0;
+  plan = lmflow::vk::detail::PlanDispatch(spec, 0, limits);
+  CHECK(plan.groups[0] == 1 && plan.groups[1] == 1 && plan.groups[2] == 1);
+
+  // Active global/local dimensions must be positive; zero is not an alias for one.
+  spec.global[0] = 0;
+  CHECK(RejectsInvalidArgument([&] {
+    (void)lmflow::vk::detail::PlanDispatch(spec, 0, limits);
+  }));
+  spec.global[0] = 1;
+  spec.local_size[0] = 0;
+  CHECK(RejectsInvalidArgument([&] {
+    (void)lmflow::vk::detail::PlanDispatch(spec, 0, limits);
+  }));
+  spec.local_size[0] = 1;
+
+  // Ceil division must widen before adding local - 1. These boundaries used to wrap.
+  limits.maxComputeWorkGroupCount[0] = UINT32_MAX;
+  spec.global[0] = UINT32_MAX;
+  plan = lmflow::vk::detail::PlanDispatch(spec, 0, limits);
+  CHECK(plan.groups[0] == UINT32_MAX);
+  spec.local_size[0] = 2;
+  plan = lmflow::vk::detail::PlanDispatch(spec, 0, limits);
+  CHECK(plan.groups[0] == UINT32_C(0x80000000));
+  spec.local_size[0] = UINT32_MAX;
+  CHECK(RejectsInvalidArgument([&] {
+    (void)lmflow::vk::detail::PlanDispatch(spec, 0, limits);
+  }));
+
+  // The same uint32 boundary is accepted for the default output element count.
+  spec.work_dim = 0;
+  spec.local_size[0] = 1;
+  plan = lmflow::vk::detail::PlanDispatch(spec, UINT32_MAX, limits);
+  CHECK(plan.groups[0] == UINT32_MAX);
+
+  // Per-dimension local size, total invocations, and group counts all obey device limits.
+  limits.maxComputeWorkGroupCount[0] = 65535;
+  spec.work_dim = 1;
+  spec.global[0] = 1;
+  spec.local_size[0] = static_cast<uint32_t>(limits.maxComputeWorkGroupSize[0] + 1);
+  CHECK(RejectsInvalidArgument([&] {
+    (void)lmflow::vk::detail::PlanDispatch(spec, 0, limits);
+  }));
+
+  spec.work_dim = 2;
+  spec.global[0] = 1;
+  spec.global[1] = 1;
+  spec.local_size[0] = limits.maxComputeWorkGroupSize[0];
+  spec.local_size[1] = 2;
+  CHECK(RejectsInvalidArgument([&] {
+    (void)lmflow::vk::detail::PlanDispatch(spec, 0, limits);
+  }));
+
+  spec.work_dim = 1;
+  spec.global[0] = limits.maxComputeWorkGroupCount[0] + 1;
+  spec.local_size[0] = 1;
+  CHECK(RejectsInvalidArgument([&] {
+    (void)lmflow::vk::detail::PlanDispatch(spec, 0, limits);
+  }));
+
+  spec.work_dim = 3;
+  spec.global[0] = 1;
+  spec.global[1] = 1;
+  spec.global[2] = limits.maxComputeWorkGroupCount[2] + 1;
+  spec.local_size[0] = 1;
+  spec.local_size[1] = 1;
+  spec.local_size[2] = 1;
+  CHECK(RejectsInvalidArgument([&] {
+    (void)lmflow::vk::detail::PlanDispatch(spec, 0, limits);
+  }));
+
+  return EXIT_SUCCESS;
+}
+
 }  // namespace
 
 // 注册宏会把类型名拼进标识符,故带 `::` 的限定名必须先起别名。
@@ -117,6 +264,8 @@ LMFLOW_REGISTER_KERNEL_AS(ScaleKernel, "VkScale")
 LMFLOW_REGISTER_KERNEL_AS(CpuOnlyKernel, "CpuOnly")
 
 int main() {
+  CHECK(TestDispatchPlanValidation() == EXIT_SUCCESS);
+
   // 没有可用设备时干净跳过,而不是让 CI 红 —— adapter 是可选件。
   // Allocation must reject both element-count and byte-count overflow before touching Vulkan.
   {
@@ -145,6 +294,48 @@ int main() {
   } catch (const std::exception& thrown) {
     std::fprintf(stderr, "skipping: no usable Vulkan device (%s)\n", thrown.what());
     return 77;
+  }
+
+  // Enqueue 必须在分配输出和编译 shader 之前拒绝非法 dispatch,并使用真实设备限制。
+  {
+    const std::shared_ptr<lmflow::vk::Context>& context = lmflow::vk::Context::Shared();
+    const int64_t shape[1] = {1};
+    lmflow::vk::Image input =
+        lmflow::vk::Image::Allocate(context, LMFLOW_DTYPE_F32, 1, shape);
+    const size_t words = sizeof kScaleSpv / sizeof kScaleSpv[0];
+    ScaleParams params{1.0f, 1};
+    auto enqueue = [&](const lmflow::vk::DispatchSpec& candidate) {
+      (void)lmflow::vk::Enqueue(input, candidate, kScaleSpv, words, "main", &params,
+                                sizeof params);
+    };
+
+    lmflow::vk::DispatchSpec spec;
+    spec.work_dim = -1;
+    CHECK(RejectsInvalidArgument([&] { enqueue(spec); }));
+    spec.work_dim = 4;
+    CHECK(RejectsInvalidArgument([&] { enqueue(spec); }));
+
+    // The public default-dispatch path must reject an unrepresentable output before allocation.
+    spec = lmflow::vk::DispatchSpec{};
+    const int64_t oversized_shape[] = {static_cast<int64_t>(UINT32_MAX) + 1};
+    spec.ndim = 1;
+    spec.shape = oversized_shape;
+    CHECK(RejectsInvalidArgument([&] { enqueue(spec); }));
+
+    spec = lmflow::vk::DispatchSpec{};
+    spec.work_dim = 1;
+    spec.global[0] = 1;
+    spec.local_size[0] = 1;
+    const VkPhysicalDeviceLimits& limits = context->compute_limits();
+    if (limits.maxComputeWorkGroupCount[0] < UINT32_MAX) {
+      spec.global[0] = limits.maxComputeWorkGroupCount[0] + 1;
+      CHECK(RejectsInvalidArgument([&] { enqueue(spec); }));
+    }
+    spec.global[0] = 1;
+    if (limits.maxComputeWorkGroupSize[0] < UINT32_MAX) {
+      spec.local_size[0] = limits.maxComputeWorkGroupSize[0] + 1;
+      CHECK(RejectsInvalidArgument([&] { enqueue(spec); }));
+    }
   }
 
   constexpr int64_t kCount = 1024;

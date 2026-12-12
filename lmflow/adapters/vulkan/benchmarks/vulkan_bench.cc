@@ -34,6 +34,8 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
+constexpr uint32_t kScaleLocalSizeX = 64;
+
 struct ScaleParams {
   float factor;
   uint32_t count;
@@ -131,6 +133,13 @@ int main(int argc, char** argv) {
       const std::size_t warmup = iterations > 8 ? 3 : 1;
       HostSource source(size.elements);
       const std::string suffix = std::string("/") + size.label;
+      const uint64_t scale_groups =
+          (static_cast<uint64_t>(size.elements) + kScaleLocalSizeX - 1) / kScaleLocalSizeX;
+      const VkPhysicalDeviceLimits& limits = context->compute_limits();
+      const bool scale_dispatch_supported =
+          kScaleLocalSizeX <= limits.maxComputeWorkGroupSize[0] &&
+          kScaleLocalSizeX <= limits.maxComputeWorkGroupInvocations &&
+          scale_groups <= limits.maxComputeWorkGroupCount[0];
 
       // upload:主机 → 设备(统一内存直接映射;独显走 staging + 队列拷贝)
       results.push_back(Make(
@@ -141,8 +150,9 @@ int main(int argc, char** argv) {
           })));
 
       // dispatch:只测 CPU 侧的录制 + 提交成本(不等 GPU)—— shader cache 查找、
-      // 命令缓冲/descriptor set 分配、vkQueueSubmit 都落在这里
-      {
+      // 命令缓冲/descriptor set 分配、vkQueueSubmit 都落在这里。设备无法容纳该
+      // workgroup 数量时跳过,而不是提交一个必然被新校验拒绝的 dispatch。
+      if (scale_dispatch_supported) {
         lmflow::vk::Image input = lmflow::vk::Upload(context, source.view());
         ScaleParams params{2.0f, static_cast<uint32_t>(size.elements)};
         results.push_back(Make(
@@ -166,7 +176,7 @@ int main(int argc, char** argv) {
       }
 
       // roundtrip:upload → scale → download,一次真实的 GPU→CPU 完整回路
-      {
+      if (scale_dispatch_supported) {
         ScaleParams params{2.0f, static_cast<uint32_t>(size.elements)};
         results.push_back(Make(
             "vk/roundtrip" + suffix, iterations, source.bytes(),
