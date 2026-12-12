@@ -104,7 +104,6 @@ fn completed_output_remains_readable_after_graph_drop() {
     assert!(poller.next_result().unwrap().is_none());
 }
 
-
 static DROP_WORKER_ENTERED: std::sync::OnceLock<std::sync::Barrier> = std::sync::OnceLock::new();
 static DROP_WORKER_RELEASE: std::sync::OnceLock<std::sync::Barrier> = std::sync::OnceLock::new();
 static DROP_WORKER_CLOSE_TX: std::sync::OnceLock<std::sync::Mutex<Option<mpsc::Sender<()>>>> =
