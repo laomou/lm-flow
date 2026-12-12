@@ -104,8 +104,10 @@ fn completed_output_remains_readable_after_graph_drop() {
     assert!(poller.next_result().unwrap().is_none());
 }
 
-static DROP_WORKER_ENTERED: std::sync::OnceLock<std::sync::Barrier> = std::sync::OnceLock::new();
-static DROP_WORKER_RELEASE: std::sync::OnceLock<std::sync::Barrier> = std::sync::OnceLock::new();
+static DROP_WORKER_ENTERED_TX: std::sync::OnceLock<std::sync::Mutex<Option<mpsc::Sender<()>>>> =
+    std::sync::OnceLock::new();
+static DROP_WORKER_RELEASE_RX: std::sync::OnceLock<std::sync::Mutex<Option<mpsc::Receiver<()>>>> =
+    std::sync::OnceLock::new();
 static DROP_WORKER_CLOSE_TX: std::sync::OnceLock<std::sync::Mutex<Option<mpsc::Sender<()>>>> =
     std::sync::OnceLock::new();
 
@@ -118,8 +120,24 @@ impl Kernel for DropOnWorkerProbe {
     }
 
     fn process(&mut self, _: &mut KernelCtx) -> lmflow::Result<()> {
-        DROP_WORKER_ENTERED.get().unwrap().wait();
-        DROP_WORKER_RELEASE.get().unwrap().wait();
+        DROP_WORKER_ENTERED_TX
+            .get()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .send(())
+            .map_err(|error| Error::Kernel(error.to_string()))?;
+        DROP_WORKER_RELEASE_RX
+            .get()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .recv()
+            .map_err(|error| Error::Kernel(error.to_string()))?;
         Ok(())
     }
 
@@ -133,11 +151,17 @@ impl Kernel for DropOnWorkerProbe {
 
 #[test]
 fn dropping_last_graph_reference_on_worker_does_not_join_itself() {
-    use std::sync::Barrier;
-
-    DROP_WORKER_ENTERED.get_or_init(|| Barrier::new(2));
-    DROP_WORKER_RELEASE.get_or_init(|| Barrier::new(2));
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
     let (close_tx, close_rx) = mpsc::channel();
+    *DROP_WORKER_ENTERED_TX
+        .get_or_init(|| std::sync::Mutex::new(None))
+        .lock()
+        .unwrap() = Some(entered_tx);
+    *DROP_WORKER_RELEASE_RX
+        .get_or_init(|| std::sync::Mutex::new(None))
+        .lock()
+        .unwrap() = Some(release_rx);
     *DROP_WORKER_CLOSE_TX
         .get_or_init(|| std::sync::Mutex::new(None))
         .lock()
@@ -159,9 +183,11 @@ input_ports: [in]",
 
     // Hold Process on the worker so the external Graph handle can be dropped
     // while the worker's upgraded Arc is the final GraphInner reference.
-    DROP_WORKER_ENTERED.get().unwrap().wait();
+    entered_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("packet must reach the thread-pool worker");
     drop(graph);
-    DROP_WORKER_RELEASE.get().unwrap().wait();
+    release_tx.send(()).unwrap();
 
     close_rx
         .recv_timeout(Duration::from_secs(2))
