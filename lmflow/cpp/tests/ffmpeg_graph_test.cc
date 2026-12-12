@@ -6,6 +6,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -519,6 +520,38 @@ void TestAudioDecoderResamplerTransitions() {
       "ffmpeg_graph_test: resampler format/layout transitions passed\n");
 }
 
+void TestAudioDecoderTimestampOverflow() {
+  using lmflow::ffmpeg::AudioDecoderTestAccess;
+  constexpr int64_t minimum = std::numeric_limits<int64_t>::min();
+  constexpr int64_t maximum = std::numeric_limits<int64_t>::max();
+
+  Require(AudioDecoderTestAccess::TimestampsClose(0, 0),
+          "equal timestamps should be close");
+  Require(AudioDecoderTestAccess::TimestampsClose(1, 0) &&
+              AudioDecoderTestAccess::TimestampsClose(0, 1),
+          "one-microsecond timestamp differences should be close");
+  Require(AudioDecoderTestAccess::TimestampsClose(maximum, maximum - 1) &&
+              AudioDecoderTestAccess::TimestampsClose(minimum + 1, minimum),
+          "one-microsecond differences at int64 limits should be close");
+  Require(!AudioDecoderTestAccess::TimestampsClose(maximum, -1) &&
+              !AudioDecoderTestAccess::TimestampsClose(-1, maximum),
+          "opposite-sign extreme timestamps should not be close");
+  Require(!AudioDecoderTestAccess::TimestampsClose(maximum, minimum) &&
+              !AudioDecoderTestAccess::TimestampsClose(minimum, maximum) &&
+              !AudioDecoderTestAccess::TimestampsClose(maximum, 0) &&
+              !AudioDecoderTestAccess::TimestampsClose(0, minimum),
+          "extreme timestamp distances should not be close");
+
+  Require(AudioDecoderTestAccess::SaturatingAdd(maximum, 1) == maximum,
+          "positive timestamp overflow should saturate at INT64_MAX");
+  Require(AudioDecoderTestAccess::SaturatingAdd(minimum, -1) == minimum,
+          "negative timestamp overflow should saturate at INT64_MIN");
+  Require(AudioDecoderTestAccess::SaturatingAdd(maximum, minimum) == -1 &&
+              AudioDecoderTestAccess::SaturatingAdd(-1, 1) == 0,
+          "non-overflowing timestamp addition changed its result");
+  std::printf("ffmpeg_graph_test: timestamp overflow boundaries passed\n");
+}
+
 void TestAudioDecoderTimestampDiscontinuity() {
   using lmflow::ffmpeg::AudioDecoder;
   using lmflow::ffmpeg::AudioDecoderTestAccess;
@@ -971,6 +1004,7 @@ int main(int argc, char** argv) {
     const TempDir dir;
     TestAudioRoundTrip(dir);
     TestAudioDecoderResamplerTransitions();
+    TestAudioDecoderTimestampOverflow();
     TestAudioDecoderTimestampDiscontinuity();
     TestAudioDecoderResampledTimestamps(dir);
     TestAudioEncoderPacketTimestamps();

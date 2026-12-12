@@ -357,24 +357,34 @@ class AudioDecoder {
 
   static bool TimestampsClose(int64_t left, int64_t right) {
     if (left == right) return true;
+    // The mathematical distance between two ordered int64_t values fits in
+    // uint64_t, while the signed subtraction can overflow at the extremes.
     if (left > right) {
-      return right != std::numeric_limits<int64_t>::min() && left - right <= 1;
+      return static_cast<uint64_t>(left) - static_cast<uint64_t>(right) <= 1;
     }
-    return left != std::numeric_limits<int64_t>::min() && right - left <= 1;
+    return static_cast<uint64_t>(right) - static_cast<uint64_t>(left) <= 1;
+  }
+
+  static int64_t SaturatingAdd(int64_t left, int64_t right) {
+    if (right > 0 && left > std::numeric_limits<int64_t>::max() - right)
+      return std::numeric_limits<int64_t>::max();
+    if (right < 0 && left < std::numeric_limits<int64_t>::min() - right)
+      return std::numeric_limits<int64_t>::min();
+    return left + right;
   }
 
   int64_t ExpectedInputTimestampUs() const {
-    return av_rescale_q(input_samples_since_origin_,
-                        AVRational{1, input_sample_rate_},
-                        AVRational{1, 1000000}) +
-           input_timestamp_origin_us_;
+    return SaturatingAdd(
+        av_rescale_q(input_samples_since_origin_, AVRational{1, input_sample_rate_},
+                     AVRational{1, 1000000}),
+        input_timestamp_origin_us_);
   }
 
   int64_t NextOutputTimestampUs() const {
-    return av_rescale_q(output_samples_since_origin_,
-                        AVRational{1, output_sample_rate_},
-                        AVRational{1, 1000000}) +
-           output_timestamp_origin_us_;
+    return SaturatingAdd(
+        av_rescale_q(output_samples_since_origin_,
+                     AVRational{1, output_sample_rate_}, AVRational{1, 1000000}),
+        output_timestamp_origin_us_);
   }
 
   void ResetInputTimeline(int64_t timestamp_us) {
@@ -598,6 +608,14 @@ class AudioDecoder {
 };
 
 struct AudioDecoderTestAccess {
+  static bool TimestampsClose(int64_t left, int64_t right) {
+    return AudioDecoder::TimestampsClose(left, right);
+  }
+
+  static int64_t SaturatingAdd(int64_t left, int64_t right) {
+    return AudioDecoder::SaturatingAdd(left, right);
+  }
+
   static void Configure(AudioDecoder* decoder, int input_rate,
                         int input_channels, int output_rate,
                         int output_channels) {
