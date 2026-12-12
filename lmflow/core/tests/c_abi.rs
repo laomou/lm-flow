@@ -9,8 +9,9 @@ mod common;
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
-    Arc, Barrier, Once,
+    mpsc, Arc, Barrier, Condvar, Mutex, Once,
 };
+use std::time::Duration;
 
 use lmflow::ffi::*;
 use lmflow::packet::type_id;
@@ -83,6 +84,75 @@ fn graph_free_racing_with_c_abi_lookups_keeps_in_flight_slots_alive() {
     }
 }
 
+#[test]
+fn graph_free_waits_for_running_kernel_before_returning() {
+    register_test_kernels();
+    *CABI_BLOCK_STATE.lock().unwrap() = (false, false);
+
+    let graph = lmflow_graph_new();
+    let yaml = cs(
+        "executors:\n  - { name: manual, type: DelegatingExecutor }\nnodes:\n  - { name: n, kernel: CAbiBlockingPass, executor: manual, input_ports: [in], output_ports: [out] }\ninput_ports: [in]\noutput_ports: [out]\n",
+    );
+    let input = unsafe {
+        assert!(!graph.is_null());
+        assert_eq!(lmflow_graph_init_from_yaml(graph, yaml.as_ptr()), 0);
+        assert_eq!(lmflow_graph_start(graph), 0);
+        let input = lmflow_graph_input(graph, c"in".as_ptr());
+        assert!(!input.is_null());
+        assert_eq!(lmflow_input_send(input, lmflow_packet_from_i64(1, 0)), 0);
+        input
+    };
+
+    let pump_handle = graph as usize;
+    let pumper = std::thread::spawn(move || {
+        unsafe { lmflow_graph_pump_step(pump_handle as *mut LMFlowGraph) };
+    });
+
+    let entered = {
+        let state = CABI_BLOCK_STATE.lock().unwrap();
+        let (state, _) = CABI_BLOCK_CHANGED
+            .wait_timeout_while(state, Duration::from_secs(2), |state| !state.0)
+            .unwrap();
+        state.0
+    };
+
+    let free_handle = graph as usize;
+    let (free_tx, free_rx) = mpsc::channel();
+    let freer = std::thread::spawn(move || {
+        unsafe { lmflow_graph_free(free_handle as *mut LMFlowGraph) };
+        free_tx.send(()).unwrap();
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    let free_returned_early = free_rx.recv_timeout(Duration::from_millis(30)).is_ok();
+
+    {
+        let mut state = CABI_BLOCK_STATE.lock().unwrap();
+        state.1 = true;
+        CABI_BLOCK_CHANGED.notify_all();
+    }
+    pumper.join().expect("graph pumper panicked");
+    freer.join().expect("graph freer panicked");
+    let free_returned = free_rx.recv_timeout(Duration::from_secs(1)).is_ok();
+
+    assert!(entered, "blocking kernel did not start");
+    assert!(
+        !free_returned_early,
+        "lmflow_graph_free returned before the running kernel finished"
+    );
+    assert!(
+        free_returned,
+        "lmflow_graph_free did not finish after release"
+    );
+    unsafe {
+        assert_ne!(
+            lmflow_input_send(input, make_int_packet(2, 1)),
+            0,
+            "an input retained across free must reject sends after free returns"
+        );
+        lmflow_input_free(input);
+    }
+}
+
 #[derive(Default)]
 struct CAbiI64Pass;
 
@@ -93,6 +163,29 @@ impl Kernel for CAbiI64Pass {
     }
 
     fn process(&mut self, context: &mut KernelCtx) -> lmflow::Result<()> {
+        context.forward(0, 0)
+    }
+}
+
+static CABI_BLOCK_STATE: Mutex<(bool, bool)> = Mutex::new((false, false));
+static CABI_BLOCK_CHANGED: Condvar = Condvar::new();
+
+#[derive(Default)]
+struct CAbiBlockingPass;
+
+impl Kernel for CAbiBlockingPass {
+    fn get_contract(contract: &mut KernelContract) {
+        contract.input_type(0, type_id::I64);
+        contract.output_type(0, type_id::I64);
+    }
+
+    fn process(&mut self, context: &mut KernelCtx) -> lmflow::Result<()> {
+        let mut state = CABI_BLOCK_STATE.lock().unwrap();
+        state.0 = true;
+        CABI_BLOCK_CHANGED.notify_all();
+        while !state.1 {
+            state = CABI_BLOCK_CHANGED.wait(state).unwrap();
+        }
         context.forward(0, 0)
     }
 }
@@ -153,6 +246,7 @@ fn register_test_kernels() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         register_kernel::<CAbiI64Pass>("CAbiI64Pass").unwrap();
+        register_kernel::<CAbiBlockingPass>("CAbiBlockingPass").unwrap();
         register_kernel::<CAbiBufferPoolProbe>("CAbiBufferPoolProbe").unwrap();
     });
 }
@@ -2009,6 +2103,14 @@ output_ports: [out]
             lmflow_poller_try_next_status(poller, &mut packet),
             8,
             "排空之后才是 CLOSED"
+        );
+
+        // A late cancel must preserve an already terminated graph's normal EOF.
+        lmflow_graph_cancel(graph);
+        assert_eq!(
+            lmflow_poller_try_next_status(poller, &mut packet),
+            8,
+            "正常完成后的 cancel 不应把 EOF 改成 CANCELLED"
         );
 
         lmflow_input_free(input);

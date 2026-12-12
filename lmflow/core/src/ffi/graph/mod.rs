@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::graph::{Graph, Poller, State};
@@ -37,6 +37,9 @@ pub struct GraphSlot {
     // Protect initialization and snapshot acquisition only; never hold this lock while
     // running graph operations that may block, pump work, or invoke callbacks.
     graph: std::sync::Mutex<Option<Graph>>,
+    // Set when free removes the slot from the registry. Late initialization attempts
+    // must not install a new graph after shutdown has started.
+    freeing: AtomicBool,
 }
 
 fn graph_slots() -> &'static Mutex<HashMap<usize, Arc<GraphSlot>>> {
@@ -73,7 +76,20 @@ pub(super) fn free_slot(g: *mut LMFlowGraph) {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .remove(&(g as usize));
-    // Graph shutdown can join workers; never run it while holding the registry lock.
+    let Some(slot) = slot else {
+        return;
+    };
+    slot.freeing.store(true, Ordering::SeqCst);
+    // Take the owning graph before dropping the slot. Otherwise an in-flight call that
+    // still holds an Arc<GraphSlot> could become its final owner and run shutdown on the
+    // wrong thread after lmflow_graph_free has returned.
+    let graph = slot
+        .graph
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take();
+    // Graph shutdown can join workers; never run it while holding the registry or slot lock.
+    drop(graph);
     drop(slot);
 }
 
@@ -95,8 +111,8 @@ fn with_graph<F: FnOnce(&Graph) -> i32>(g: *mut LMFlowGraph, f: F) -> i32 {
     }
 }
 
-// Return an owned graph snapshot. The slot Arc and graph shutdown owner both outlive
-// the operation, even when another thread removes the opaque handle from the registry.
+// Return a non-owning graph snapshot. The slot Arc keeps the slot memory alive while
+// an in-flight operation runs, but only the explicit free path owns graph shutdown.
 pub(super) fn graph_of(g: *mut LMFlowGraph) -> Option<Graph> {
     let slot = slot(g)?;
     let graph = slot.graph.lock().ok()?.as_ref().map(Graph::snapshot);

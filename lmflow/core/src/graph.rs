@@ -181,8 +181,8 @@ struct GraphOwner {
 
 impl Drop for GraphOwner {
     fn drop(&mut self) {
-        // The final Graph handle owns shutdown. Cloned snapshots share this owner so
-        // dropping an individual C ABI snapshot cannot cancel the graph prematurely.
+        // The owning Graph handle is responsible for shutdown. Internal snapshots do not
+        // clone this owner, so their final drop cannot defer or duplicate shutdown.
         let inner = &self.inner;
         if *inner.state.lock().expect("state lock poisoned") != State::Terminated {
             inner.shared.cancel();
@@ -207,8 +207,9 @@ impl Drop for GraphOwner {
 
 pub struct Graph {
     inner: Arc<GraphInner>,
-    // Keeps shutdown responsibility alive across owned FFI snapshots.
-    _owner: Arc<GraphOwner>,
+    // Only the owning handle carries shutdown responsibility; FFI snapshots keep just
+    // the engine alive and rely on explicit free to perform shutdown synchronously.
+    _owner: Option<Arc<GraphOwner>>,
 }
 
 impl Graph {
@@ -229,7 +230,7 @@ impl Graph {
         });
         Ok(Self {
             inner,
-            _owner: owner,
+            _owner: Some(owner),
         })
     }
 
@@ -241,11 +242,13 @@ impl Graph {
         &self.inner
     }
 
-    /// Create an internal handle snapshot that keeps the graph's shutdown owner alive.
+    /// Create an internal handle snapshot that keeps the engine alive without taking
+    /// ownership of shutdown. The FFI graph slot remains responsible for dropping the
+    /// owning Graph on the thread that frees the handle.
     pub(super) fn snapshot(&self) -> Self {
         Self {
             inner: self.inner.clone(),
-            _owner: self._owner.clone(),
+            _owner: None,
         }
     }
 
@@ -299,7 +302,15 @@ impl Graph {
     }
 
     pub fn cancel(&self) {
-        self.inner.shared.cancel();
+        // Cancellation after normal completion must not rewrite the terminal result.
+        // Serialize the decision with the scheduler's transition to Terminated.
+        {
+            let state = self.inner.state.lock().expect("state lock poisoned");
+            if *state == State::Terminated {
+                return;
+            }
+            self.inner.shared.cancel();
+        }
         for node in &self.inner.nodes {
             node.source_waiting.store(false, Ordering::SeqCst);
             node.source_wait_reason.store(0, Ordering::Relaxed);

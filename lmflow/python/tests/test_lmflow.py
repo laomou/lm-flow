@@ -1714,6 +1714,21 @@ output_ports: [out]
 
 
 class GraphCloseConcurrencyTests(unittest.TestCase):
+    def test_close_after_normal_completion_preserves_poller_eof(self):
+        g = graph(one_node("TDouble"))
+        out = g.add_poller("out")
+        g.start()
+        g.input("in").send(7, ts=0)
+        g.close_all_inputs()
+        g.wait_done(timeout=5.0)
+        self.assertEqual(out.next(timeout=1.0).as_int(), 14)
+        self.assertIsNone(out.next(timeout=1.0))
+
+        g.close()
+
+        self.assertIsNone(out.next(timeout=1.0))
+        self.assertIsNone(out.try_next())
+
     def test_wait_cancel_and_close_are_safe_when_raced(self):
         yaml = """
 executors:
