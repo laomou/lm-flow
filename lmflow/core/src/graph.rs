@@ -171,13 +171,45 @@ impl GraphInner {
 /// the inputs ([`close_all_inputs`](Graph::close_all_inputs)) and waiting for the pipeline to
 /// drain ([`wait_done`](Graph::wait_done)).
 ///
-/// Every method takes `&self` — the handle is shared, not cloned. Dropping it shuts the graph down
-/// and joins the worker threads. After termination, [`reset`](Graph::reset) puts the graph back to
+/// Every method takes `&self`. Cloned handles share the graph lifetime; dropping the last handle
+/// shuts the graph down and joins the worker threads. After termination, [`reset`](Graph::reset) puts the graph back to
 /// a startable state while keeping already-opened kernel instances alive, so an expensive one-off
 /// such as loading a model is not repeated.
+struct GraphOwner {
+    inner: Arc<GraphInner>,
+}
+
+impl Drop for GraphOwner {
+    fn drop(&mut self) {
+        // The final Graph handle owns shutdown. Cloned snapshots share this owner so
+        // dropping an individual C ABI snapshot cannot cancel the graph prematurely.
+        let inner = &self.inner;
+        if *inner.state.lock().expect("state lock poisoned") != State::Terminated {
+            inner.shared.cancel();
+            for node in &inner.nodes {
+                node.source_waiting.store(false, Ordering::SeqCst);
+                node.source_wait_reason.store(0, Ordering::Relaxed);
+                node.source_wake_deadline_us.store(0, Ordering::Relaxed);
+                node.source_wake_generation.fetch_add(1, Ordering::SeqCst);
+            }
+            for executor in &inner.executors {
+                executor.clear_delayed();
+            }
+            inner.resume_blocked_flushes();
+            inner.finish_all_backpressure_blocks();
+            inner.notify_activity();
+            inner.request_wakeup();
+            let _ = inner.wait_done(None);
+        }
+        inner.shutdown_executors_pub();
+    }
+}
+
 #[derive(Clone)]
 pub struct Graph {
     inner: Arc<GraphInner>,
+    // Keeps shutdown responsibility alive across owned FFI snapshots.
+    owner: Arc<GraphOwner>,
 }
 
 impl Graph {
@@ -192,10 +224,11 @@ impl Graph {
     }
 
     pub fn from_config(cfg: GraphConfig) -> Result<Self> {
-        let inner = GraphInner::build(cfg)?;
-        Ok(Self {
-            inner: Arc::new(inner),
-        })
+        let inner = Arc::new(GraphInner::build(cfg)?);
+        let owner = Arc::new(GraphOwner {
+            inner: inner.clone(),
+        });
+        Ok(Self { inner, owner })
     }
 
     pub fn state(&self) -> State {
@@ -481,25 +514,6 @@ impl Graph {
 
     pub fn input_queue_stats(&self, node: usize, port: usize) -> Option<InputQueueStatsSnapshot> {
         self.inner.input_queue_stats(node, port)
-    }
-}
-
-impl Drop for Graph {
-    /// 在宿主放开句柄时**就地关停线程池并 join**。
-    ///
-    /// 必须在这里做,不能只依赖 `GraphInner::drop`:工作线程为了执行节点会
-    /// `Weak::upgrade` 出一个临时强引用,若宿主的 Arc 已先释放,最后一个引用就落在
-    /// 工作线程手上 —— 于是 `GraphInner::drop` 在工作线程上运行,`shutdown` 变成
-    /// **join 自己**,得到 `EDEADLK`。先在宿主线程 join 完,worker 就不存在了。
-    fn drop(&mut self) {
-        // Input/Poller handles retain GraphInner. Stop accepting work and finish
-        // cancellation while executors can still drain their claimed tasks; merely
-        // joining workers leaves those handles attached to a permanently live graph.
-        if self.state() != State::Terminated {
-            self.cancel();
-            let _ = self.wait_done();
-        }
-        self.inner.shutdown_executors_pub();
     }
 }
 
