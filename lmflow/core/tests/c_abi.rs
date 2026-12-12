@@ -40,6 +40,12 @@ fn graph_free_racing_with_c_abi_lookups_keeps_in_flight_slots_alive() {
         worker.join().expect("concurrent graph lookup worker panicked");
         // Once removed, the stale opaque value is only a registry key and resolves safely.
         assert_eq!(unsafe { lmflow_graph_state(graph) }, 0);
+
+        // A later allocation must not reuse a stale opaque token (ABA protection).
+        let next = lmflow_graph_new();
+        assert!(!next.is_null());
+        assert_ne!(graph, next);
+        unsafe { lmflow_graph_free(next) };
     }
 }
 

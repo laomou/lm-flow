@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::graph::{Graph, Poller, State};
@@ -48,12 +49,17 @@ fn graph_slots() -> &'static Mutex<HashMap<usize, Arc<GraphSlot>>> {
 // lock. In-flight calls therefore keep the slot alive without requiring caller-side
 // synchronization between graph operations and lmflow_graph_free.
 pub(super) fn new_slot() -> *mut LMFlowGraph {
+    static NEXT_HANDLE: AtomicUsize = AtomicUsize::new(1);
+    let Ok(handle_id) = NEXT_HANDLE.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1)) else {
+        return std::ptr::null_mut();
+    };
     let slot = Arc::new(GraphSlot::default());
-    let handle = Arc::as_ptr(&slot) as *mut LMFlowGraph;
+    // The pointer is an opaque, monotonically unique token; it is never dereferenced.
+    let handle = handle_id as *mut LMFlowGraph;
     graph_slots()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(handle as usize, slot);
+        .insert(handle_id, slot);
     handle
 }
 

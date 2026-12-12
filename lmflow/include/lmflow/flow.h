@@ -669,7 +669,10 @@ LMFlowStatus lmflow_graph_start(LMFlowGraph*);
  * 复位后队列/统计/时间戳状态归零;已注入的 side packet 与已注册的 poller/observer
  * 保留 —— 宿主可复用同一 poller 句柄取下一轮输出。 */
 LMFlowStatus lmflow_graph_reset(LMFlowGraph*);
-void lmflow_graph_free(LMFlowGraph*); /* 未结束时先 cancel + wait;正常完成状态保留 */
+/* 释放图句柄:未结束时先 cancel + wait;正常完成状态保留。
+ * 可与其他图 API 调用并发:释放会拒绝之后的新调用,已进入的调用持有内部快照并安全完成。
+ * 句柄是 opaque token,不要解引用;free 后不得再发起新操作(会返回默认值/无效句柄错误)。 */
+void lmflow_graph_free(LMFlowGraph*);
 
 /* ---------- 图输入 ----------
  * 句柄式为热路径推荐用法(免去每包按名字查表);句柄由调用方拥有,须用
