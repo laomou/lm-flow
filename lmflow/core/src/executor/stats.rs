@@ -102,6 +102,15 @@ impl ExecutorStats {
         }
     }
 
+    pub(super) fn reset_queued_since(&self, enqueued_at: Instant) {
+        if self.full {
+            self.queued_since_us.store(
+                duration_micros(enqueued_at.saturating_duration_since(self.epoch)).saturating_add(1),
+                Ordering::Relaxed,
+            );
+        }
+    }
+
     pub(super) fn snapshot(&self) -> ExecutorStatsSnapshot {
         let queued_since = self.queued_since_us.load(Ordering::Relaxed);
         ExecutorStatsSnapshot {
