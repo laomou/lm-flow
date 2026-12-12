@@ -44,7 +44,9 @@ fn graph_free_racing_with_c_abi_lookups_keeps_in_flight_slots_alive() {
         barrier.wait();
         unsafe { lmflow_graph_free(graph) };
         free_done.store(true, Ordering::Release);
-        worker.join().expect("concurrent graph lookup worker panicked");
+        worker
+            .join()
+            .expect("concurrent graph lookup worker panicked");
         // Once removed, the stale opaque value is only a registry key and resolves safely.
         assert_eq!(unsafe { lmflow_graph_state(graph) }, 0);
 
