@@ -7,11 +7,7 @@ pub unsafe extern "C" fn lmflow_graph_input(
     port: *const c_char,
 ) -> *mut LMFlowInput {
     guard_val(std::ptr::null_mut(), || {
-        let Some(slot) = slot_mut(g) else {
-            last_error::set("graph handle is null");
-            return std::ptr::null_mut();
-        };
-        let Some(gr) = slot.graph.as_ref() else {
+        let Some(gr) = graph_of(g) else {
             last_error::set("graph not yet initialized");
             return std::ptr::null_mut();
         };
@@ -133,11 +129,7 @@ pub unsafe extern "C" fn lmflow_graph_add_poller_ex(
     observe_timestamp_bounds: bool,
 ) -> *mut LMFlowPoller {
     guard_val(std::ptr::null_mut(), || {
-        let Some(slot) = slot_mut(g) else {
-            last_error::set("graph handle is null");
-            return std::ptr::null_mut();
-        };
-        let Some(gr) = slot.graph.as_ref() else {
+        let Some(gr) = graph_of(g) else {
             last_error::set("graph not yet initialized");
             return std::ptr::null_mut();
         };
@@ -171,11 +163,7 @@ pub unsafe extern "C" fn lmflow_graph_add_poller_bounded(
     overflow: i32,
 ) -> *mut LMFlowPoller {
     guard_val(std::ptr::null_mut(), || {
-        let Some(slot) = slot_mut(g) else {
-            last_error::set("graph handle is null");
-            return std::ptr::null_mut();
-        };
-        let Some(gr) = slot.graph.as_ref() else {
+        let Some(gr) = graph_of(g) else {
             last_error::set("graph not yet initialized");
             return std::ptr::null_mut();
         };

@@ -31,25 +31,25 @@ pub use observer::*;
 /// 之后再用只会得到「图已结束」的错误,而不是 use-after-free。
 #[derive(Default)]
 pub struct GraphSlot {
-    graph: Option<Graph>,
+    // Protect initialization and snapshot acquisition only; never hold this lock while
+    // running graph operations that may block, pump work, or invoke callbacks.
+    graph: std::sync::Mutex<Option<Graph>>,
 }
 
-unsafe fn slot_mut<'a>(g: *mut LMFlowGraph) -> Option<&'a mut GraphSlot> {
-    if g.is_null() {
-        None
-    } else {
-        Some(&mut *(g as *mut GraphSlot))
-    }
+unsafe fn slot<'a>(g: *mut LMFlowGraph) -> Option<&'a GraphSlot> {
+    if g.is_null() { None } else { Some(&*(g as *const GraphSlot)) }
 }
 
 unsafe fn with_graph<F: FnOnce(&Graph) -> i32>(g: *mut LMFlowGraph, f: F) -> i32 {
-    match slot_mut(g).and_then(|s| s.graph.as_ref()) {
-        Some(gr) => f(gr),
+    match graph_of(g) {
+        Some(gr) => f(&gr),
         None => fail(Error::State("graph not yet initialized".into())),
     }
 }
 
-// Shared graph handle lookup used by submodules.
-pub(super) unsafe fn graph_of<'a>(g: *mut LMFlowGraph) -> Option<&'a Graph> {
-    slot_mut(g).and_then(|s| s.graph.as_ref())
+// Return an owned Arc-backed snapshot so concurrent ABI calls never create aliased
+// mutable references to GraphSlot and operations outlive the short-lived slot lock.
+pub(super) unsafe fn graph_of(g: *mut LMFlowGraph) -> Option<Graph> {
+    let slot = slot(g)?;
+    slot.graph.lock().ok()?.as_ref().cloned()
 }
