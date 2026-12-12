@@ -83,6 +83,11 @@ jobs:
           timeout 300 cargo bench --bench dispatch -- --test
           timeout 300 cargo bench --bench throughput -- --test
           timeout 300 cargo bench --bench packet -- --test
+      - name: Benchmark report tooling tests
+        working-directory: lmflow
+        run: |
+          python3 benchmarks/test_compare_reports.py
+          python3 benchmarks/test_repeat_benchmark.py
       - name: CLI fmt/clippy/build/test(独立 crate)
         working-directory: lmflow/cli
         run: |

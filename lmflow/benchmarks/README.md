@@ -82,3 +82,41 @@ inventing a percentage.
 Benchmarks are intentionally not CI pass/fail gates: hosted-runner timing is too
 noisy for reliable regression thresholds. CI compiles the benchmark targets; use
 repeatable dedicated hardware for performance comparisons.
+
+## Repeatable runs and archived reports
+
+A single process run is useful for smoke testing, but it is not a reliable comparison.
+Use the repeat runner to discard a fresh-process warmup, collect multiple independent
+samples, and save both the raw measurements and robust summaries:
+
+```sh
+python lmflow/benchmarks/repeat_benchmark.py \
+  --samples 7 --warmup-runs 1 --output reports/native.json -- \
+  ./build-bench/lmflow/benchmarks/lmflow_native_throughput 10000 --json
+
+python lmflow/benchmarks/repeat_benchmark.py \
+  --samples 7 --warmup-runs 1 --output reports/opencl.json -- \
+  ./build-opencl/lmflow/adapters/opencl/lmflow_opencl_bench --json
+```
+
+The runner validates that every sample contains the same benchmark names and
+language. Each result reports the median for numeric measurements, median absolute
+deviation (MAD), min/max, and every raw sample. The report also records the exact
+command, source commit when available, host OS/architecture/CPU/Python fingerprint,
+and per-run device metadata (including software-device flags where the benchmark
+provides them). The raw values remain available; the median is not a replacement
+for inspecting variance or checking thermal/power state.
+
+Run the runner's unit tests with:
+
+```sh
+python lmflow/benchmarks/test_compare_reports.py
+python lmflow/benchmarks/test_repeat_benchmark.py
+```
+
+For comparisons, `compare_reports.py` continues to use the aggregated median
+fields, so the existing baseline/candidate workflow works with repeat-run reports.
+Use the same device, driver/runtime, power mode, build type, benchmark command,
+payload sizes, and iteration counts for both reports. Do not compare GPU dispatch
+enqueue/submit time with GPU execution time; each backend benchmark labels these
+as separate measurements.
