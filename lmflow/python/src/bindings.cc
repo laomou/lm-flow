@@ -27,6 +27,7 @@
 #include <pybind11/stl.h>
 
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -893,120 +894,138 @@ class Graph {
   Graph& operator=(const Graph&) = delete;
 
   void init_from_yaml(const std::string& yaml) {
-    check(lmflow_graph_init_from_yaml(g_, yaml.c_str()), "init_from_yaml");
+    auto lease = acquire_call();
+    check(lmflow_graph_init_from_yaml(lease.get(), yaml.c_str()), "init_from_yaml");
   }
   void init_from_yaml_file(const std::string& path) {
-    check(lmflow_graph_init_from_yaml_file(g_, path.c_str()), "init_from_yaml_file");
+    auto lease = acquire_call();
+    check(lmflow_graph_init_from_yaml_file(lease.get(), path.c_str()), "init_from_yaml_file");
   }
 
   void set_side_packet(const std::string& name, const py::object& value) {
-    check(lmflow_graph_set_side_packet(g_, name.c_str(), to_flow_packet(value, LMFLOW_TS_UNSET)),
+    auto lease = acquire_call();
+    check(lmflow_graph_set_side_packet(lease.get(), name.c_str(), to_flow_packet(value, LMFLOW_TS_UNSET)),
           "set_side_packet");
   }
 
   Poller* add_poller(const std::string& port, bool observe_timestamp_bounds) {
+    auto lease = acquire_call();
     LMFlowPoller* p =
-        lmflow_graph_add_poller_ex(g_, port.c_str(), observe_timestamp_bounds);
+        lmflow_graph_add_poller_ex(lease.get(), port.c_str(), observe_timestamp_bounds);
     if (!p) throw py::key_error(std::string("add_poller failed: ") + lmflow_last_error());
     return new Poller(p);
   }
 
   void observe(const std::string& port, const py::function& fn,
                bool observe_timestamp_bounds) {
+    auto lease = acquire_call();
     // 回调对象需活到图销毁
     observers_.push_back(fn);
     auto* slot = &observers_.back();
-    check(lmflow_graph_observe_ex(g_, port.c_str(), observe_timestamp_bounds,
+    check(lmflow_graph_observe_ex(lease.get(), port.c_str(), observe_timestamp_bounds,
                                  &observer_trampoline, slot),
           "observe");
   }
 
   void start() {
+    auto lease = acquire_call();
     LMFlowStatus status;
     {
       py::gil_scoped_release unlock;
-      status = lmflow_graph_start(g_);
+      status = lmflow_graph_start(lease.get());
     }
     check(status, "start");
   }
   void reset() {
+    auto lease = acquire_call();
     LMFlowStatus status;
     {
       py::gil_scoped_release unlock;
-      status = lmflow_graph_reset(g_);
+      status = lmflow_graph_reset(lease.get());
     }
     check(status, "reset");
   }
 
   Input* input(const std::string& port) {
-    LMFlowInput* h = lmflow_graph_input(g_, port.c_str());
+    auto lease = acquire_call();
+    LMFlowInput* h = lmflow_graph_input(lease.get(), port.c_str());
     if (!h) throw py::key_error(std::string("graph.input failed: ") + lmflow_last_error());
     return new Input(h);
   }
 
   void close_input(const std::string& port) {
+    auto lease = acquire_call();
     LMFlowStatus status;
     {
       py::gil_scoped_release unlock;
-      status = lmflow_graph_close_input(g_, port.c_str());
+      status = lmflow_graph_close_input(lease.get(), port.c_str());
     }
     check(status, "close_input");
   }
   void close_all_inputs() {
+    auto lease = acquire_call();
     py::gil_scoped_release unlock;
-    lmflow_graph_close_all_inputs(g_);
+    lmflow_graph_close_all_inputs(lease.get());
   }
   void cancel() {
+    auto lease = acquire_call();
     py::gil_scoped_release unlock;
-    lmflow_graph_cancel(g_);
+    lmflow_graph_cancel(lease.get());
   }
   void pause() {
+    auto lease = acquire_call();
     py::gil_scoped_release unlock;
-    lmflow_graph_pause(g_);
+    lmflow_graph_pause(lease.get());
   }
   void resume() {
+    auto lease = acquire_call();
     py::gil_scoped_release unlock;
-    lmflow_graph_resume(g_);
+    lmflow_graph_resume(lease.get());
   }
 
   /// 等待图跑完。阻塞 → 释放 GIL。
   void wait_done(std::optional<double> timeout) {
+    auto lease = acquire_call();
     LMFlowStatus st;
     {
       py::gil_scoped_release unlock;
       st = timeout.has_value()
-               ? lmflow_graph_wait_done_timeout(g_, static_cast<int64_t>(*timeout * 1000.0))
-               : lmflow_graph_wait_done(g_);
+               ? lmflow_graph_wait_done_timeout(lease.get(), static_cast<int64_t>(*timeout * 1000.0))
+               : lmflow_graph_wait_done(lease.get());
     }
     check(st, "wait_done");
   }
 
   void wait_until_idle(std::optional<double> timeout) {
+    auto lease = acquire_call();
     LMFlowStatus st;
     {
       py::gil_scoped_release unlock;
       st = timeout.has_value()
-               ? lmflow_graph_wait_until_idle_timeout(g_, static_cast<int64_t>(*timeout * 1000.0))
-               : lmflow_graph_wait_until_idle(g_);
+               ? lmflow_graph_wait_until_idle_timeout(lease.get(), static_cast<int64_t>(*timeout * 1000.0))
+               : lmflow_graph_wait_until_idle(lease.get());
     }
     check(st, "wait_until_idle");
   }
 
   bool pump_step() {
+    auto lease = acquire_call();
     py::gil_scoped_release unlock;
-    return lmflow_graph_pump_step(g_);
+    return lmflow_graph_pump_step(lease.get());
   }
   std::size_t pump_steps(std::size_t max_steps) {
+    auto lease = acquire_call();
     py::gil_scoped_release unlock;
-    return lmflow_graph_pump_steps(g_, max_steps);
+    return lmflow_graph_pump_steps(lease.get(), max_steps);
   }
 
   void set_wakeup_callback(const py::object& callback) {
+    auto lease = acquire_call();
     if (callback.is_none()) {
       LMFlowStatus status;
       {
         py::gil_scoped_release unlock;
-        status = lmflow_graph_set_wakeup_callback(g_, nullptr, nullptr);
+        status = lmflow_graph_set_wakeup_callback(lease.get(), nullptr, nullptr);
       }
       check(status, "set_wakeup_callback");
       wakeup_callback_.reset();
@@ -1016,33 +1035,39 @@ class Graph {
     LMFlowStatus status;
     {
       py::gil_scoped_release unlock;
-      status = lmflow_graph_set_wakeup_callback(g_, &wakeup_trampoline, this);
+      status = lmflow_graph_set_wakeup_callback(lease.get(), &wakeup_trampoline, this);
     }
     check(status, "set_wakeup_callback");
   }
 
-  int state() const { return static_cast<int>(lmflow_graph_state(g_)); }
+  int state() const {
+    auto lease = acquire_call(); return static_cast<int>(lmflow_graph_state(lease.get())); }
   std::string to_dot_view(int view) const {
-    const char* s = lmflow_graph_to_dot_view(g_, static_cast<LMFlowDotView>(view));
+    auto lease = acquire_call();
+    const char* s = lmflow_graph_to_dot_view(lease.get(), static_cast<LMFlowDotView>(view));
     if (!s || s[0] == '\0') check(LMFLOW_ERR_INVALID_ARG, "to_dot_view");
     return s;
   }
   std::string to_chrome_trace() const {
-    const char* s = lmflow_graph_to_chrome_trace(g_);
+    auto lease = acquire_call();
+    const char* s = lmflow_graph_to_chrome_trace(lease.get());
     // 成功导出**永不**是空串:未开启 trace 也至少产出 `{"traceEvents":[],...}`。
     // 故空串只可能是 guard 兜住了 panic 或句柄为空 —— 别静默当成空 trace 返回。
     if (!s || s[0] == '\0') check(LMFLOW_ERR_INVALID_ARG, "to_chrome_trace");
     return s;
   }
   std::string last_error() const {
-    const char* s = lmflow_graph_last_error(g_);
+    auto lease = acquire_call();
+    const char* s = lmflow_graph_last_error(lease.get());
     return s ? s : "";
   }
   uint64_t dropped_count(const std::string& p) const {
-    return lmflow_graph_dropped_count(g_, p.c_str());
+    auto lease = acquire_call();
+    return lmflow_graph_dropped_count(lease.get(), p.c_str());
   }
   int64_t counter_value(const std::string& n) const {
-    return lmflow_graph_counter_value(g_, n.c_str());
+    auto lease = acquire_call();
+    return lmflow_graph_counter_value(lease.get(), n.c_str());
   }
   /// 宿主侧分配引擎缓冲:返回 (packet, 可写 numpy 视图)。
   py::tuple new_buffer(const std::vector<int64_t>& shape, const py::object& dtype);
@@ -1050,19 +1075,79 @@ class Graph {
   /// 显式关闭。幂等。**释放 GIL**:内部会 cancel + 等待工作线程收尾,
   /// 而工作线程可能正在回调 Python(需要 GIL)。
   void close() {
-    if (!g_) return;
-    LMFlowGraph* g = g_;
-    g_ = nullptr;
+    {
+      std::lock_guard<std::mutex> lock(call_mutex_);
+      if (closed_) return;
+      if (closing_) {
+        py::gil_scoped_release unlock;
+        std::unique_lock<std::mutex> wait_lock(call_mutex_);
+        call_cv_.wait(wait_lock, [this] { return closed_; });
+        return;
+      }
+      closing_ = true;
+    }
+
+    LMFlowGraph* handle = nullptr;
     {
       py::gil_scoped_release unlock;
-      lmflow_graph_set_wakeup_callback(g, nullptr, nullptr);
-      lmflow_graph_free(g);
+      std::unique_lock<std::mutex> lock(call_mutex_);
+      call_cv_.wait(lock, [this] { return active_calls_ == 0; });
+      handle = g_;
+      lock.unlock();
+      if (handle) {
+        // Rust serializes callback invocation and replacement under its callback mutex.
+        // Clearing therefore waits for any trampoline using this object to return.
+        lmflow_graph_set_wakeup_callback(handle, nullptr, nullptr);
+        lmflow_graph_free(handle);
+      }
+      lock.lock();
+      g_ = nullptr;
+      closed_ = true;
+      lock.unlock();
+      call_cv_.notify_all();
     }
     wakeup_callback_.reset();
     observers_.clear();
   }
 
  private:
+  class CallLease {
+   public:
+    CallLease(Graph* owner, LMFlowGraph* handle) : owner_(owner), handle_(handle) {}
+    CallLease(const CallLease&) = delete;
+    CallLease& operator=(const CallLease&) = delete;
+    CallLease(CallLease&& other) noexcept
+        : owner_(other.owner_), handle_(other.handle_) {
+      other.owner_ = nullptr;
+      other.handle_ = nullptr;
+    }
+    ~CallLease() {
+      if (owner_) owner_->release_call();
+    }
+    LMFlowGraph* get() const { return handle_; }
+
+   private:
+    Graph* owner_;
+    LMFlowGraph* handle_;
+  };
+
+  CallLease acquire_call() const {
+    std::lock_guard<std::mutex> lock(call_mutex_);
+    if (closing_ || closed_ || !g_) {
+      throw std::runtime_error("graph is closing or already closed");
+    }
+    ++active_calls_;
+    return CallLease(const_cast<Graph*>(this), g_);
+  }
+
+  void release_call() {
+    {
+      std::lock_guard<std::mutex> lock(call_mutex_);
+      if (active_calls_ > 0) --active_calls_;
+    }
+    call_cv_.notify_all();
+  }
+
   static void observer_trampoline(void* user, LMFlowPacket pkt) {
     auto* fn = static_cast<py::function*>(user);
     py::gil_scoped_acquire gil;
@@ -1087,6 +1172,11 @@ class Graph {
   }
 
   LMFlowGraph* g_ = nullptr;
+  mutable std::mutex call_mutex_;
+  mutable std::condition_variable call_cv_;
+  mutable std::size_t active_calls_ = 0;
+  bool closing_ = false;
+  bool closed_ = false;
   std::list<py::function> observers_;
   std::optional<py::function> wakeup_callback_;
 };
