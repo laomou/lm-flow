@@ -157,28 +157,7 @@ class Context {
   Context(const Context&) = delete;
   Context& operator=(const Context&) = delete;
 
-  ~Context() {
-    if (device_) {
-      vkDeviceWaitIdle(device_);
-      ReclaimUpTo(UINT64_MAX);
-      // ReclaimUpTo 刚把所有过期 buffer 归还了两个池;设备已 idle,这里把池清空销毁。
-      for (const BufferSlot& slot : staging_pool_.slots) DestroySlot(slot);
-      staging_pool_.slots.clear();
-      for (const BufferSlot& slot : image_pool_.slots) DestroySlot(slot);
-      image_pool_.slots.clear();
-      for (auto& entry : programs_) {
-        vkDestroyPipeline(device_, entry.second.pipeline, nullptr);
-        vkDestroyPipelineLayout(device_, entry.second.pipeline_layout, nullptr);
-        vkDestroyDescriptorSetLayout(device_, entry.second.set_layout, nullptr);
-        vkDestroyShaderModule(device_, entry.second.module, nullptr);
-      }
-      if (descriptor_pool_) vkDestroyDescriptorPool(device_, descriptor_pool_, nullptr);
-      if (command_pool_) vkDestroyCommandPool(device_, command_pool_, nullptr);
-      if (timeline_) vkDestroySemaphore(device_, timeline_, nullptr);
-      vkDestroyDevice(device_, nullptr);
-    }
-    if (instance_) vkDestroyInstance(instance_, nullptr);
-  }
+  ~Context() { Destroy(); }
 
   static const std::shared_ptr<Context>& Shared() {
     static const std::shared_ptr<Context> shared{new Context()};
@@ -557,7 +536,7 @@ class Context {
   /// 会读到半成品(见 Download 的 staging 分支)。
   uint64_t SubmitLocked(VkCommandBuffer command_buffer, uint64_t wait_value,
                         VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT) {
-    const uint64_t signal_value = ++timeline_value_;
+    const uint64_t signal_value = timeline_value_ + 1;
     VkTimelineSemaphoreSubmitInfo timeline{};
     timeline.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
     timeline.waitSemaphoreValueCount = wait_value ? 1 : 0;
@@ -576,11 +555,64 @@ class Context {
     submit.signalSemaphoreCount = 1;
     submit.pSignalSemaphores = &timeline_;
     Check(vkQueueSubmit(queue_, 1, &submit, VK_NULL_HANDLE), "vkQueueSubmit");
+    timeline_value_ = signal_value;
     return signal_value;
   }
 
  private:
+  void Destroy() noexcept {
+    if (device_) {
+      vkDeviceWaitIdle(device_);
+      ReclaimUpTo(UINT64_MAX);
+      // ReclaimUpTo 刚把所有过期 buffer 归还了两个池;设备已 idle,这里把池清空销毁。
+      for (const BufferSlot& slot : staging_pool_.slots) DestroySlot(slot);
+      staging_pool_.slots.clear();
+      staging_pool_.bytes = 0;
+      for (const BufferSlot& slot : image_pool_.slots) DestroySlot(slot);
+      image_pool_.slots.clear();
+      image_pool_.bytes = 0;
+      for (auto& entry : programs_) {
+        vkDestroyPipeline(device_, entry.second.pipeline, nullptr);
+        vkDestroyPipelineLayout(device_, entry.second.pipeline_layout, nullptr);
+        vkDestroyDescriptorSetLayout(device_, entry.second.set_layout, nullptr);
+        vkDestroyShaderModule(device_, entry.second.module, nullptr);
+      }
+      programs_.clear();
+      if (descriptor_pool_) {
+        vkDestroyDescriptorPool(device_, descriptor_pool_, nullptr);
+        descriptor_pool_ = VK_NULL_HANDLE;
+      }
+      if (command_pool_) {
+        vkDestroyCommandPool(device_, command_pool_, nullptr);
+        command_pool_ = VK_NULL_HANDLE;
+      }
+      if (timeline_) {
+        vkDestroySemaphore(device_, timeline_, nullptr);
+        timeline_ = VK_NULL_HANDLE;
+      }
+      vkDestroyDevice(device_, nullptr);
+      device_ = VK_NULL_HANDLE;
+    }
+    if (instance_) {
+      vkDestroyInstance(instance_, nullptr);
+      instance_ = VK_NULL_HANDLE;
+    }
+  }
+
+  class ConstructionGuard {
+   public:
+    explicit ConstructionGuard(Context* context) : context_(context) {}
+    ~ConstructionGuard() {
+      if (context_) context_->Destroy();
+    }
+    void Dismiss() { context_ = nullptr; }
+
+   private:
+    Context* context_;
+  };
+
   Context() {
+    ConstructionGuard guard(this);
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     // 1.2 起时间线信号量进核心;本 adapter 依赖它做 GPU 侧串联。
@@ -700,6 +732,7 @@ class Context {
     descriptor_info.pPoolSizes = &size;
     Check(vkCreateDescriptorPool(device_, &descriptor_info, nullptr, &descriptor_pool_),
           "vkCreateDescriptorPool");
+    guard.Dismiss();
   }
 
   static bool FindComputeQueueFamily(VkPhysicalDevice device, uint32_t* family) {
