@@ -1803,6 +1803,42 @@ output_ports: [out]
             g.close()  # idempotent after the concurrent close
 
 class TestGraphConcurrentClose(unittest.TestCase):
+    def test_close_cancels_a_wait_blocked_on_delegated_executor(self):
+        g = graph(
+            """
+executors:
+  - { name: host, type: DelegatingExecutor }
+nodes:
+  - { name: n, kernel: TDouble, executor: host, input_ports: [in], output_ports: [out] }
+input_ports: [in]
+output_ports: [out]
+"""
+        )
+        g.start()
+        g.input("in").send(1, ts=0)
+        waiting = threading.Event()
+        errors = []
+
+        def wait_done():
+            waiting.set()
+            try:
+                g.wait_done(timeout=3.0)
+            except (RuntimeError, TimeoutError):
+                pass
+            except Exception as exc:
+                errors.append(exc)
+
+        thread = threading.Thread(target=wait_done)
+        thread.start()
+        self.assertTrue(waiting.wait(timeout=2.0))
+        # No pump_step is called: wait_done can only finish if close cancels
+        # before it waits for the active native-call lease to drain.
+        time.sleep(0.02)
+        g.close()
+        thread.join(timeout=3.0)
+        self.assertFalse(thread.is_alive(), "close deadlocked behind delegated wait_done")
+        self.assertEqual(errors, [])
+
     def test_wait_cancel_and_close_race_is_safe(self):
         # The native wrapper must keep the raw graph handle alive while wait_done()
         # has released the GIL. close() must wait without preventing cancel() from
