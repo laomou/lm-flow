@@ -1951,6 +1951,7 @@ nodes:
         output_ports: [out]
 "#,
         )
+        .and_then(GraphPlan::build)
         .unwrap_err();
         assert_eq!(error.code(), crate::status::code::INVALID_ARG);
         assert!(
