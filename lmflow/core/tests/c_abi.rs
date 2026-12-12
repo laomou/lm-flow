@@ -116,6 +116,16 @@ fn graph_free_waits_for_running_kernel_before_returning() {
         state.0
     };
 
+    let wait_handle = graph as usize;
+    let (wait_tx, wait_rx) = mpsc::channel();
+    let waiter = std::thread::spawn(move || {
+        let status =
+            unsafe { lmflow_graph_wait_done_timeout(wait_handle as *mut LMFlowGraph, 500) };
+        wait_tx.send(status).unwrap();
+    });
+    // Give the waiter time to enter the graph before free removes the handle.
+    std::thread::sleep(Duration::from_millis(50));
+
     let free_handle = graph as usize;
     let (free_tx, free_rx) = mpsc::channel();
     let freer = std::thread::spawn(move || {
@@ -124,6 +134,7 @@ fn graph_free_waits_for_running_kernel_before_returning() {
     });
     std::thread::sleep(Duration::from_millis(50));
     let free_returned_early = free_rx.recv_timeout(Duration::from_millis(30)).is_ok();
+    let wait_status = wait_rx.recv_timeout(Duration::from_secs(2));
 
     {
         let mut state = CABI_BLOCK_STATE.lock().unwrap();
@@ -131,9 +142,15 @@ fn graph_free_waits_for_running_kernel_before_returning() {
         CABI_BLOCK_CHANGED.notify_all();
     }
     pumper.join().expect("graph pumper panicked");
+    waiter.join().expect("graph waiter panicked");
     freer.join().expect("graph freer panicked");
     let free_returned = free_rx.recv_timeout(Duration::from_secs(1)).is_ok();
 
+    assert_eq!(
+        wait_status,
+        Ok(lmflow::status::code::TIMEOUT),
+        "an in-flight wait must time out while free is waiting for the kernel"
+    );
     assert!(entered, "blocking kernel did not start");
     assert!(
         !free_returned_early,
