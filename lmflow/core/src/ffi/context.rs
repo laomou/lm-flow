@@ -313,14 +313,15 @@ macro_rules! require_scalar {
                 let Some(x) = ctx_ref(c) else {
                     return fail(Error::InvalidArg("context is null".into()));
                 };
+                if out.is_null() {
+                    return fail(Error::InvalidArg("output pointer is null".into()));
+                }
                 let Some(k) = cstr(key) else {
                     return fail(Error::InvalidArg("parameter name is null".into()));
                 };
                 match x.options.$method(k) {
                     Some(v) => {
-                        if !out.is_null() {
-                            *out = v;
-                        }
+                        *out = v;
                         code::OK
                     }
                     None => fail(Error::InvalidArg(format!(
@@ -346,14 +347,15 @@ pub unsafe extern "C" fn lmflow_ctx_require_option_str(
         let Some(x) = ctx_ref(c) else {
             return fail(Error::InvalidArg("context is null".into()));
         };
+        if out.is_null() {
+            return fail(Error::InvalidArg("output pointer is null".into()));
+        }
         let Some(k) = cstr(key) else {
             return fail(Error::InvalidArg("parameter name is null".into()));
         };
         match x.options.str_cstr(k) {
             Some(p) => {
-                if !out.is_null() {
-                    *out = p;
-                }
+                *out = p;
                 code::OK
             }
             None => fail(Error::InvalidArg(format!(

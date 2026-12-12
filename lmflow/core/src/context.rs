@@ -49,9 +49,12 @@ impl Options {
         self.get(path).is_some()
     }
 
+    /// Reads a signed 64-bit integer, returning `None` for unsigned values above
+    /// `i64::MAX` instead of wrapping them.
     pub fn i64(&self, path: &str) -> Option<i64> {
         let v = self.get(path)?;
-        v.as_i64().or_else(|| v.as_u64().map(|u| u as i64))
+        v.as_i64()
+            .or_else(|| v.as_u64().and_then(|u| i64::try_from(u).ok()))
     }
     pub fn f64(&self, path: &str) -> Option<f64> {
         let v = self.get(path)?;
@@ -78,12 +81,15 @@ impl Options {
         self.seq(path).map_or(0, |s| s.len())
     }
 
+    /// Fills `out` with signed 64-bit integers and returns the sequence length.
+    /// Entries that are not integers or exceed `i64::MAX` are written as `0`,
+    /// matching the invalid-entry policy of the other array accessors.
     pub fn i64_array(&self, path: &str, out: &mut [i64]) -> usize {
         let Some(seq) = self.seq(path) else { return 0 };
         for (slot, v) in out.iter_mut().zip(seq.iter()) {
             *slot = v
                 .as_i64()
-                .or_else(|| v.as_u64().map(|u| u as i64))
+                .or_else(|| v.as_u64().and_then(|u| i64::try_from(u).ok()))
                 .unwrap_or(0);
         }
         seq.len()
@@ -418,6 +424,21 @@ mod tests {
 
         assert_eq!(c.options.count("missing"), 0);
         assert_eq!(c.options.f64_array("missing", &mut f), 0);
+    }
+
+    #[test]
+    fn options_i64_reject_out_of_range_unsigned_values() {
+        let c = ctx("max: 9223372036854775807\n\
+             too_large: 9223372036854775808\n\
+             max_unsigned: 18446744073709551615\n\
+             values: [9223372036854775807, 9223372036854775808, 18446744073709551615]\n");
+        assert_eq!(c.options.i64("max"), Some(i64::MAX));
+        assert_eq!(c.options.i64("too_large"), None);
+        assert_eq!(c.options.i64("max_unsigned"), None);
+
+        let mut values = [42i64; 3];
+        assert_eq!(c.options.i64_array("values", &mut values), 3);
+        assert_eq!(values, [i64::MAX, 0, 0]);
     }
 
     #[test]

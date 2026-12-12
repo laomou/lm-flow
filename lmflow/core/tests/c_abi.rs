@@ -511,6 +511,11 @@ fn kernel_runner_drives_registered_kernel_through_c_abi() {
             0
         );
         assert_eq!(lmflow_kernel_runner_process(runner, 9), 0);
+        assert_eq!(
+            lmflow_kernel_runner_try_next(runner, 0, std::ptr::null_mut()),
+            lmflow::status::code::INVALID_ARG
+        );
+        assert!(last_error().contains("output packet pointer is null"));
         let mut output = LMFlowPacket::default();
         assert_eq!(lmflow_kernel_runner_try_next(runner, 0, &mut output), 0);
         assert_eq!(*(output.payload as *const i64), 12);
@@ -518,6 +523,90 @@ fn kernel_runner_drives_registered_kernel_through_c_abi() {
         lmflow_packet_drop(&mut output);
         assert_eq!(lmflow_kernel_runner_close(runner), 0);
         lmflow_kernel_runner_free(runner);
+    }
+}
+
+fn test_context(options: &str) -> lmflow::context::Context {
+    use lmflow::context::{Context, Options};
+    use lmflow::kernel::PortTable;
+    use lmflow::packet::Packet;
+    use lmflow::runtime::GraphShared;
+
+    let value: serde_yaml::Value = serde_yaml::from_str(options).unwrap();
+    let ports = Arc::new(PortTable::build(&["in".to_string()], "test").unwrap());
+    Context::new(
+        "test".into(),
+        "Test".into(),
+        ports.clone(),
+        ports,
+        Arc::new(Options::new(value)),
+        Arc::new(std::collections::BTreeMap::<String, Packet>::new()),
+        Arc::new(GraphShared::new(
+            lmflow::config::GraphConfig::from_yaml("nodes: []").unwrap(),
+        )),
+    )
+}
+
+#[test]
+fn required_option_accessors_reject_null_output_pointers() {
+    let context = test_context("i: 7\nf: 1.5\nb: true\ns: hello\n");
+    let c = &context as *const _ as *const LMFlowContext;
+    let present_i = cs("i");
+    let present_f = cs("f");
+    let present_b = cs("b");
+    let missing = cs("missing");
+    let text = cs("s");
+
+    unsafe {
+        assert_eq!(
+            lmflow_ctx_require_option_i64(c, present_i.as_ptr(), std::ptr::null_mut()),
+            lmflow::status::code::INVALID_ARG
+        );
+        assert!(last_error().contains("output pointer is null"));
+        assert_eq!(
+            lmflow_ctx_require_option_i64(c, missing.as_ptr(), std::ptr::null_mut()),
+            lmflow::status::code::INVALID_ARG
+        );
+        assert!(last_error().contains("output pointer is null"));
+
+        assert_eq!(
+            lmflow_ctx_require_option_f64(c, present_f.as_ptr(), std::ptr::null_mut()),
+            lmflow::status::code::INVALID_ARG
+        );
+        assert!(last_error().contains("output pointer is null"));
+        assert_eq!(
+            lmflow_ctx_require_option_f64(c, missing.as_ptr(), std::ptr::null_mut()),
+            lmflow::status::code::INVALID_ARG
+        );
+        assert!(last_error().contains("output pointer is null"));
+
+        assert_eq!(
+            lmflow_ctx_require_option_bool(c, present_b.as_ptr(), std::ptr::null_mut()),
+            lmflow::status::code::INVALID_ARG
+        );
+        assert!(last_error().contains("output pointer is null"));
+        assert_eq!(
+            lmflow_ctx_require_option_bool(c, missing.as_ptr(), std::ptr::null_mut()),
+            lmflow::status::code::INVALID_ARG
+        );
+        assert!(last_error().contains("output pointer is null"));
+
+        let mut string_out = std::ptr::null();
+        assert_eq!(
+            lmflow_ctx_require_option_str(c, text.as_ptr(), std::ptr::null_mut()),
+            lmflow::status::code::INVALID_ARG
+        );
+        assert!(last_error().contains("output pointer is null"));
+        assert_eq!(
+            lmflow_ctx_require_option_str(c, missing.as_ptr(), std::ptr::null_mut()),
+            lmflow::status::code::INVALID_ARG
+        );
+        assert!(last_error().contains("output pointer is null"));
+        assert_eq!(
+            lmflow_ctx_require_option_str(c, text.as_ptr(), &mut string_out),
+            0
+        );
+        assert_eq!(CStr::from_ptr(string_out).to_str().unwrap(), "hello");
     }
 }
 

@@ -286,6 +286,118 @@ fn mask_placeholders(text: &str) -> Result<(String, String, Vec<String>)> {
     }
     let mut masked = String::with_capacity(text.len());
     let mut keys = Vec::new();
+    let mut quote = None;
+    let mut block_indent = None;
+    let mut flow_depth = 0usize;
+
+    // YAML comments are not scalar values. Scan the source instead of searching
+    // raw text so placeholder-like comments are ignored, while unquoted forms
+    // such as [${port}] can still be masked before parsing.
+    for line in text.split_inclusive('\n') {
+        let indent = line.bytes().take_while(|byte| *byte == b' ').count();
+        let content = line.trim_start_matches([' ', '\r', '\n']);
+        if let Some(parent_indent) = block_indent {
+            if content.trim().is_empty() || indent > parent_indent {
+                mask_placeholder_text(line, &prefix, &mut masked, &mut keys)?;
+                continue;
+            }
+            block_indent = None;
+        }
+
+        let bytes = line.as_bytes();
+        let mut index = 0;
+        let mut plain = false;
+        let mut block_allowed = true;
+        while index < bytes.len() {
+            if let Some(delimiter) = quote {
+                // A quote carried over from the previous line continues at its
+                // first character; it is not a new opening delimiter.
+                let start = index;
+                let end = quoted_scalar_end(line, start, delimiter);
+                index = end.unwrap_or(bytes.len());
+                mask_placeholder_text(&line[start..index], &prefix, &mut masked, &mut keys)?;
+                if end.is_none() {
+                    break;
+                }
+                quote = None;
+                plain = true;
+                continue;
+            }
+
+            let byte = bytes[index];
+            if byte == b'#' && (index == 0 || bytes[index - 1].is_ascii_whitespace()) {
+                masked.push_str(&line[index..]);
+                break;
+            }
+            if byte == b'$' && bytes.get(index + 1) == Some(&b'{') {
+                let end = line[index + 2..]
+                    .find('}')
+                    .ok_or_else(|| Error::InvalidArg("unterminated `${...}` placeholder".into()))?;
+                let end = index + 2 + end + 1;
+                mask_placeholder_text(&line[index..end], &prefix, &mut masked, &mut keys)?;
+                index = end;
+                plain = true;
+                block_allowed = false;
+                continue;
+            }
+            if matches!(byte, b'\'' | b'"') && !plain {
+                masked.push(byte as char);
+                let start = index + 1;
+                let end = quoted_scalar_end(line, start, byte);
+                index = end.unwrap_or(bytes.len());
+                mask_placeholder_text(&line[start..index], &prefix, &mut masked, &mut keys)?;
+                if end.is_none() {
+                    quote = Some(byte);
+                } else {
+                    plain = true;
+                }
+                continue;
+            }
+            if block_allowed && matches!(byte, b'&' | b'!') {
+                let end = line[index..]
+                    .find(|ch: char| ch.is_ascii_whitespace())
+                    .map_or(line.len(), |offset| index + offset);
+                masked.push_str(&line[index..end]);
+                index = end;
+                continue;
+            }
+            if matches!(byte, b'|' | b'>') && block_allowed {
+                if let Some(header_end) = block_scalar_header_end(line, index) {
+                    masked.push_str(&line[index..header_end]);
+                    block_indent = Some(indent);
+                    index = header_end;
+                    continue;
+                }
+            }
+            let ch = line[index..].chars().next().unwrap();
+            masked.push(ch);
+            if ch.is_ascii_whitespace() {
+                index += ch.len_utf8();
+                continue;
+            }
+            let next = bytes.get(index + ch.len_utf8()).copied();
+            let separator = matches!(byte, b'[' | b'{' | b',')
+                || (matches!(byte, b':' | b'-' | b'?')
+                    && (flow_depth > 0 || next.is_none_or(|next| next.is_ascii_whitespace())));
+            if matches!(byte, b'[' | b'{') && !plain {
+                flow_depth += 1;
+            } else if matches!(byte, b']' | b'}') && flow_depth > 0 {
+                flow_depth -= 1;
+            }
+            plain = !separator;
+            block_allowed = separator;
+            index += ch.len_utf8();
+        }
+    }
+    Ok((masked, prefix, keys))
+}
+
+fn mask_placeholder_text(
+    text: &str,
+    prefix: &str,
+    masked: &mut String,
+    keys: &mut Vec<String>,
+) -> Result<()> {
     let mut rest = text;
     while let Some(start) = rest.find("${") {
         masked.push_str(&rest[..start]);
@@ -304,7 +416,48 @@ fn mask_placeholders(text: &str) -> Result<(String, String, Vec<String>)> {
         rest = &after[end + 1..];
     }
     masked.push_str(rest);
-    Ok((masked, prefix, keys))
+    Ok(())
+}
+
+fn quoted_scalar_end(text: &str, start: usize, quote: u8) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut index = start;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' if quote == b'"' => index += 2,
+            byte if byte == quote => {
+                if quote == b'\'' && bytes.get(index + 1) == Some(&quote) {
+                    index += 2;
+                } else {
+                    return Some(index + 1);
+                }
+            }
+            _ => index += 1,
+        }
+    }
+    None
+}
+
+fn block_scalar_header_end(text: &str, start: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut index = start + 1;
+    let mut saw_chomp = false;
+    let mut saw_indent = false;
+    while let Some(byte) = bytes.get(index).copied() {
+        if matches!(byte, b'+' | b'-') && !saw_chomp {
+            saw_chomp = true;
+            index += 1;
+        } else if matches!(byte, b'1'..=b'9') && !saw_indent {
+            saw_indent = true;
+            index += 1;
+        } else {
+            break;
+        }
+    }
+    if index < bytes.len() && !bytes[index].is_ascii_whitespace() && bytes[index] != b'#' {
+        return None;
+    }
+    Some(index)
 }
 
 fn whole_placeholder_index(text: &str, prefix: &str, keys: &[String]) -> Option<usize> {
@@ -892,7 +1045,7 @@ fn stats_name(level: StatsLevel) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::is_user_visible_kernel;
+    use super::{is_user_visible_kernel, mask_placeholders};
 
     #[test]
     fn internal_execution_primitives_are_not_user_kernels() {
@@ -902,5 +1055,71 @@ mod tests {
         for name in ["FileSource", "ImageRead", "__lmflowx.Custom"] {
             assert!(is_user_visible_kernel(name), "{name}");
         }
+    }
+
+    #[test]
+    fn placeholder_masking_ignores_comments_but_preserves_flow_sequences() {
+        let text = concat!(
+            "value: café ${live} # ${commented}\n",
+            "# Malformed placeholders are harmless: ${\n",
+            "# Invalid keys are harmless too: ${not-valid}\n",
+            "flow: [${port}]\n",
+        );
+        let (masked, prefix, keys) = mask_placeholders(text).unwrap();
+        assert_eq!(keys, ["live", "port"]);
+        assert!(masked.contains("café"));
+        assert!(masked.contains("# ${commented}"));
+        assert!(masked.contains("${not-valid}"));
+        let document: serde_yaml::Value = serde_yaml::from_str(&masked).unwrap();
+        assert_eq!(
+            document["value"].as_str().unwrap(),
+            format!("café {prefix}0__")
+        );
+        assert_eq!(
+            document["flow"][0].as_str().unwrap(),
+            format!("{prefix}1__")
+        );
+    }
+
+    #[test]
+    fn placeholder_masking_respects_quotes_and_block_scalars() {
+        let text = concat!(
+            "double: \"hash # ${one}\" # ${ignored}\n",
+            "single: 'it''s ${two}' # ${ignored}\n",
+            "plain: it's # ${ignored}\n",
+            "block: |\n",
+            "  # literal ${three}\n",
+            "  \"quoted\" ${four}\n",
+            "after: ${five}\n",
+        );
+        let (masked, _, keys) = mask_placeholders(text).unwrap();
+        assert_eq!(keys, ["one", "two", "three", "four", "five"]);
+        let document: serde_yaml::Value = serde_yaml::from_str(&masked).unwrap();
+        assert!(document["block"].as_str().unwrap().contains("literal"));
+        assert!(document["block"].as_str().unwrap().contains("quoted"));
+        assert!(document["after"].as_str().is_some());
+    }
+
+    #[test]
+    fn placeholder_masking_handles_multiline_quoted_scalars() {
+        let text = concat!(
+            "double: \"first\n",
+            "  \\\" # ${one}\n",
+            "  last\" # ${ignored}\n",
+            "single: 'first\n",
+            "  '' # ${two}\n",
+            "  last' # ${ignored}\n",
+            "flow: {\n",
+            "  \"nested\":\" # ${four}\"\n",
+            "}\n",
+            "after: ${three}\n",
+        );
+        let (masked, _, keys) = mask_placeholders(text).unwrap();
+        assert_eq!(keys, ["one", "two", "four", "three"]);
+        let document: serde_yaml::Value = serde_yaml::from_str(&masked).unwrap();
+        assert!(document["double"].as_str().unwrap().contains('#'));
+        assert!(document["single"].as_str().unwrap().contains('#'));
+        assert!(document["flow"]["nested"].as_str().unwrap().contains('#'));
+        assert!(document["after"].as_str().is_some());
     }
 }
