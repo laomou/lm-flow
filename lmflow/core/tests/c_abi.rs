@@ -17,7 +17,7 @@ use lmflow::packet::type_id;
 use lmflow::{register_kernel, Kernel, KernelContract, KernelCtx};
 
 #[test]
-fn graph_last_error_buffer_survives_concurrent_graph_free() {
+fn graph_last_error_buffer_survives_graph_free() {
     let graph = lmflow_graph_new();
     assert!(!graph.is_null());
     let error = unsafe { lmflow_graph_last_error(graph) };
