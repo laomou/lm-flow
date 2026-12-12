@@ -209,7 +209,7 @@ impl Drop for GraphOwner {
 pub struct Graph {
     inner: Arc<GraphInner>,
     // Keeps shutdown responsibility alive across owned FFI snapshots.
-    owner: Arc<GraphOwner>,
+    _owner: Arc<GraphOwner>,
 }
 
 impl Graph {
@@ -228,7 +228,10 @@ impl Graph {
         let owner = Arc::new(GraphOwner {
             inner: inner.clone(),
         });
-        Ok(Self { inner, owner })
+        Ok(Self {
+            inner,
+            _owner: owner,
+        })
     }
 
     pub fn state(&self) -> State {

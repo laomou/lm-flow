@@ -214,11 +214,9 @@ pub unsafe extern "C" fn lmflow_graph_resume(g: *mut LMFlowGraph) {
 
 #[no_mangle]
 pub unsafe extern "C" fn lmflow_graph_last_error(g: *mut LMFlowGraph) -> *const c_char {
-    guard_val(c"".as_ptr(), || {
-        match graph_of(g) {
-            Some(gr) => gr.inner().shared.error_cstr(),
-            None => c"".as_ptr(),
-        }
+    guard_val(c"".as_ptr(), || match graph_of(g) {
+        Some(gr) => gr.inner().shared.error_cstr(),
+        None => c"".as_ptr(),
     })
 }
 

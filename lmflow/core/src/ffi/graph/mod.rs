@@ -37,7 +37,11 @@ pub struct GraphSlot {
 }
 
 unsafe fn slot<'a>(g: *mut LMFlowGraph) -> Option<&'a GraphSlot> {
-    if g.is_null() { None } else { Some(&*(g as *const GraphSlot)) }
+    if g.is_null() {
+        None
+    } else {
+        Some(&*(g as *const GraphSlot))
+    }
 }
 
 unsafe fn with_graph<F: FnOnce(&Graph) -> i32>(g: *mut LMFlowGraph, f: F) -> i32 {
