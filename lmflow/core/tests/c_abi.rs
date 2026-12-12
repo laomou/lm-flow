@@ -883,11 +883,11 @@ fn packet_clone_is_safe_when_shared_across_threads() {
         let mut workers = Vec::new();
 
         for _ in 0..THREADS {
-            let source = original;
-            workers.push(std::thread::spawn(move || {
+            let source = SendPacket(original);
+            workers.push(std::thread::spawn(move || unsafe {
                 let mut clones = Vec::with_capacity(CLONES_PER_THREAD);
                 for _ in 0..CLONES_PER_THREAD {
-                    let clone = lmflow_packet_clone(&source);
+                    let clone = lmflow_packet_clone(&source.0);
                     assert!(!clone.owner.is_null(), "{}", last_error());
                     clones.push(clone);
                 }
