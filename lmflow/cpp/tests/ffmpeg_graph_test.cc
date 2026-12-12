@@ -246,6 +246,36 @@ bool LooksLikeMp3(const std::vector<uint8_t>& bytes) {
          (bytes[1] & 0xE0) == 0xE0;
 }
 
+void TestAvioSeekBounds() {
+  size_t position = 123;
+  Require(lmflow::ffmpeg::CheckedAvioSeekPosition(10, 5, &position) == 0 &&
+              position == 15,
+          "AVIO seek should accept a positive offset");
+  Require(lmflow::ffmpeg::CheckedAvioSeekPosition(10, -10, &position) == 0 &&
+              position == 0,
+          "AVIO seek should accept an exact seek to zero");
+  Require(lmflow::ffmpeg::CheckedAvioSeekPosition(10, -11, &position) ==
+              AVERROR(EINVAL),
+          "AVIO seek should reject a negative resulting position");
+  Require(lmflow::ffmpeg::CheckedAvioSeekPosition(
+              static_cast<uint64_t>(std::numeric_limits<int64_t>::max()), 1,
+              &position) == AVERROR(EOVERFLOW),
+          "AVIO seek should reject signed addition overflow");
+  Require(lmflow::ffmpeg::CheckedAvioSeekPosition(
+              static_cast<uint64_t>(std::numeric_limits<int64_t>::max()), 0,
+              &position) == 0 &&
+              position == static_cast<size_t>(std::numeric_limits<int64_t>::max()),
+          "AVIO seek should accept the largest signed position when representable");
+  if (std::numeric_limits<size_t>::max() >
+      static_cast<size_t>(std::numeric_limits<int64_t>::max())) {
+    Require(lmflow::ffmpeg::CheckedAvioSeekPosition(
+                static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) + 1,
+                0, &position) == AVERROR(EOVERFLOW),
+            "AVIO seek should reject a base outside int64 range");
+  }
+  std::printf("ffmpeg_graph_test: AVIO seek overflow boundaries passed\\n");
+}
+
 void TestAudioRoundTrip(const TempDir& dir) {
   constexpr int kSampleRate = 8000;
   constexpr int kFrames = 2400;
@@ -540,6 +570,7 @@ int main(int argc, char** argv) {
       WriteFile(argv[2], h264);
       return 0;
     }
+    TestAvioSeekBounds();
     const TempDir dir;
     TestAudioRoundTrip(dir);
     TestVideoRoundTrip(dir);
