@@ -1431,6 +1431,10 @@ mod tests {
         assert_eq!(unsafe { *(ptr as *const i32) }, 7);
     }
 
+    // This test must spawn a fresh test process to verify that an extern-C destructor panic
+    // does not unwind across the host boundary. Miri's isolation intentionally forbids the
+    // `current_exe()` readlink used by the test harness, so exercise it in native/ASan runs.
+    #[cfg(not(miri))]
     #[test]
     fn interop_drop_panic_does_not_abort_host() {
         const CHILD: &str = "LMFLOW_INTEROP_DROP_PANIC_CHILD";
