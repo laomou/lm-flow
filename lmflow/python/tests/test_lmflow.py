@@ -1802,6 +1802,48 @@ output_ports: [out]
             self.assertEqual(errors, [])
             g.close()  # idempotent after the concurrent close
 
+class TestGraphConcurrentClose(unittest.TestCase):
+    def test_wait_cancel_and_close_race_is_safe(self):
+        # The native wrapper must keep the raw graph handle alive while wait_done()
+        # has released the GIL. close() must wait without preventing cancel() from
+        # entering, and calls arriving after close starts may fail cleanly.
+        for iteration in range(20):
+            g = graph(one_node("TTimeoutSlow"))
+            g.start()
+            g.input("in").send(iteration, ts=0)
+            gate = threading.Barrier(4)
+            errors = []
+
+            def run(action):
+                gate.wait(timeout=2.0)
+                try:
+                    action()
+                except (RuntimeError, TimeoutError):
+                    # A call racing with close may be rejected, and cancellation
+                    # may make wait_done() report a terminal-state error.
+                    pass
+                except Exception as exc:  # retain unexpected failures for assertion
+                    errors.append(exc)
+
+            threads = [
+                threading.Thread(target=run, args=(lambda: g.wait_done(timeout=2.0),)),
+                threading.Thread(target=run, args=(g.cancel,)),
+                threading.Thread(target=run, args=(g.close,)),
+            ]
+            for thread in threads:
+                thread.start()
+            gate.wait(timeout=2.0)
+            for thread in threads:
+                thread.join(timeout=5.0)
+
+            self.assertTrue(
+                all(not thread.is_alive() for thread in threads),
+                "wait/cancel/close deadlocked on iteration %d" % iteration,
+            )
+            self.assertEqual(errors, [], "unexpected concurrent-close errors")
+            g.close()
+
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
