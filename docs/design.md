@@ -901,6 +901,9 @@ Graphviz 生成 SVG 的完整循环。
 - `poller_next_status`:所在边 `closed` 且队空 → 返回 `LMFLOW_ERR_CLOSED`;否则阻塞在 poller 自己的 condvar 上。
 - **`cancel` 不是抢占**:停止调度新任务、丢弃在途包、唤醒所有等待者,但**已在执行中的
   算子回调不会被中断**。故 `cancel` 返回后可能仍有一个算子在跑,须 `wait_done` 确认静止。
+- `cancel` **不关闭图输入边**。若 `cancel` 已在 `wait_done` 开始前返回,后续等待会完成强制关流
+  并返回 `Error::Cancelled`;若两者并发,等待可能先观察到输入仍开放并返回 `State`。需要确定性
+  取消结果的宿主应先 join 取消线程,再调用 `wait_done`。
 
 ### 7.7 错误路径
 

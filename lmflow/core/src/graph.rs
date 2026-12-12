@@ -301,6 +301,13 @@ impl Graph {
         self.inner.set_state_draining_if_all_inputs_closed();
     }
 
+    /// Request cooperative cancellation without closing graph input edges.
+    ///
+    /// For an unfinished graph, if this returns before `wait_done` starts, the later
+    /// wait finishes forced shutdown and returns `Error::Cancelled`. When cancellation
+    /// races with an already-running wait, the wait may instead observe its open-input state;
+    /// callers that need a deterministic cancellation result should join the
+    /// cancelling thread before waiting.
     pub fn cancel(&self) {
         // Cancellation after normal completion must not rewrite the terminal result.
         // Serialize the decision with the scheduler's transition to Terminated.
