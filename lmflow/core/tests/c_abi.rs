@@ -18,9 +18,15 @@ use lmflow::{register_kernel, Kernel, KernelContract, KernelCtx};
 
 #[test]
 fn graph_free_racing_with_c_abi_lookups_keeps_in_flight_slots_alive() {
+    register_test_kernels();
+    let yaml = CString::new(
+        "nodes:\n  - { name: n, kernel: CAbiI64Pass, input_ports: [in], output_ports: [out] }\ninput_ports: [in]\noutput_ports: [out]\n",
+    )
+    .unwrap();
     for _ in 0..64 {
         let graph = unsafe { lmflow_graph_new() };
         assert!(!graph.is_null());
+        assert_eq!(unsafe { lmflow_graph_init_from_yaml(graph, yaml.as_ptr()) }, 0);
 
         let handle = graph as usize;
         let barrier = Arc::new(Barrier::new(2));
