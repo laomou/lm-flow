@@ -1483,6 +1483,21 @@ output_ports: [out]
             with self.assertRaises(TypeError):
                 g.wait_until_idle(timeout="abc")
 
+    def test_timeout_rejects_non_finite_negative_and_overflow_values(self):
+        invalid = [float("nan"), float("inf"), float("-inf"), -0.001, 1e300]
+        with graph(one_node("TDouble")) as g:
+            out = g.add_poller("out")
+            for timeout in invalid:
+                with self.subTest(timeout=timeout, method="poller.next"):
+                    with self.assertRaisesRegex(ValueError, "timeout must be finite"):
+                        out.next(timeout=timeout)
+                with self.subTest(timeout=timeout, method="wait_done"):
+                    with self.assertRaisesRegex(ValueError, "timeout must be finite"):
+                        g.wait_done(timeout=timeout)
+                with self.subTest(timeout=timeout, method="wait_until_idle"):
+                    with self.assertRaisesRegex(ValueError, "timeout must be finite"):
+                        g.wait_until_idle(timeout=timeout)
+
     def test_close_is_idempotent(self):
         g = graph(one_node("TDouble"))
         g.close()

@@ -622,18 +622,23 @@ fn adjust_roi(view: &mut BufferView, roi: Roi) -> Result<()> {
             height = roi.height,
         )));
     }
-    let offset = roi
-        .y
-        .checked_mul(view.strides[0])
-        .and_then(|value| value.checked_add(roi.x.checked_mul(view.strides[1])?))
-        .ok_or_else(|| Error::InvalidArg("Mat ROI offset overflow".into()))?;
-    let offset = usize::try_from(offset)
-        .map_err(|_| Error::InvalidArg("Mat ROI offset exceeds addressable memory".into()))?;
-    if !view.data.is_null() {
-        // SAFETY: the ROI is inside the parent shape and the parent view was validated, so this
-        // offset stays within the parent allocation (or one-past for an empty ROI).
-        view.data = unsafe { view.data.add(offset) };
+    let empty = roi.width == 0 || roi.height == 0 || (view.ndim == 3 && view.shape[2] == 0);
+    if !empty {
+        let offset = roi
+            .y
+            .checked_mul(view.strides[0])
+            .and_then(|value| value.checked_add(roi.x.checked_mul(view.strides[1])?))
+            .ok_or_else(|| Error::InvalidArg("Mat ROI offset overflow".into()))?;
+        let offset = usize::try_from(offset)
+            .map_err(|_| Error::InvalidArg("Mat ROI offset exceeds addressable memory".into()))?;
+        if !view.data.is_null() {
+            // SAFETY: the non-empty ROI is inside the parent shape and the parent view was
+            // validated, so this offset stays within the parent allocation.
+            view.data = unsafe { view.data.add(offset) };
+        }
     }
+    // An empty view has no elements to address. Keep the parent pointer instead of forming a
+    // potentially out-of-allocation pointer from ROI coordinates that need not identify storage.
     view.shape[0] = roi.height;
     view.shape[1] = roi.width;
     Ok(())

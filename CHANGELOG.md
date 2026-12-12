@@ -12,6 +12,20 @@ to each GitHub Release.
 
 ### Fixed
 
+- **Empty Mat ROIs no longer form out-of-allocation pointers.** ROI views with zero width,
+  zero height, or zero HWC channels keep the parent data pointer because they contain no
+  elements to address.
+
+- **Python timeout arguments reject NaN, infinities, negatives, and millisecond overflow.**
+  `Poller.next`, `Graph.wait_done`, and `Graph.wait_until_idle` now validate timeout values
+  before converting them to integer milliseconds, avoiding undefined behavior.
+
+- **OpenCL adapter hardens dispatch and resource lifetimes.** Invalid `DispatchSpec.work_dim`
+  values and zero global work sizes are rejected before allocation; context construction,
+  kernel caches, image pooling, and mapped handoffs now release or safely retain resources on
+  allocation and driver failures. Failed unmaps no longer return still-mapped buffers to the
+  pool.
+
 - **OpenCV adapter validates buffer layouts before wrapping.** `CvWrap`, `CvView`, and
   `CvMutable` now reject negative or undersized row strides and non-contiguous pixel/channel
   strides instead of constructing an invalid `cv::Mat`. Row-padded images remain supported.

@@ -65,6 +65,38 @@ if(LMFLOW_BUILD_OPENCL_ADAPTER AND LMFLOW_BUILD_TESTS
   add_dependencies(lmflow_opencl_chain_test flow_engine)
   add_test(NAME lmflow_opencl_chain_test COMMAND lmflow_opencl_chain_test)
 
+  # Deterministic driver/allocation failure injection. This uses a fake OpenCL ABI,
+  # so it runs even when no GPU or ICD is installed.
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(lmflow_opencl_failure_test tests/failure_test.cc)
+    target_link_libraries(lmflow_opencl_failure_test PRIVATE lmflow::opencl)
+    add_dependencies(lmflow_opencl_failure_test flow_engine)
+    target_link_options(
+      lmflow_opencl_failure_test PRIVATE
+      "LINKER:--wrap=clGetPlatformIDs"
+      "LINKER:--wrap=clGetDeviceIDs"
+      "LINKER:--wrap=clGetDeviceInfo"
+      "LINKER:--wrap=clCreateContext"
+      "LINKER:--wrap=clReleaseContext"
+      "LINKER:--wrap=clCreateCommandQueue"
+      "LINKER:--wrap=clReleaseCommandQueue"
+      "LINKER:--wrap=clCreateBuffer"
+      "LINKER:--wrap=clReleaseMemObject"
+      "LINKER:--wrap=clCreateProgramWithSource"
+      "LINKER:--wrap=clBuildProgram"
+      "LINKER:--wrap=clGetProgramInfo"
+      "LINKER:--wrap=clGetProgramBuildInfo"
+      "LINKER:--wrap=clReleaseProgram"
+      "LINKER:--wrap=clCreateKernel"
+      "LINKER:--wrap=clReleaseKernel"
+      "LINKER:--wrap=clSetKernelArg"
+      "LINKER:--wrap=clEnqueueNDRangeKernel"
+      "LINKER:--wrap=clReleaseEvent"
+      "LINKER:--wrap=clEnqueueMapBuffer"
+      "LINKER:--wrap=clEnqueueUnmapMemObject")
+    add_test(NAME lmflow_opencl_failure_test COMMAND lmflow_opencl_failure_test)
+  endif()
+
   # Optional GPU hardware absence is a real CTest skip, not a passing test.
   set_tests_properties(
     lmflow_opencl_test
