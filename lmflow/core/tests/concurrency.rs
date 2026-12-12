@@ -1388,14 +1388,14 @@ output_ports: ["out"]
         barrier.wait();
         sender.join().unwrap();
         canceller.join().unwrap();
-        // The sender may finish and close the last input before the cancel
-        // thread acquires the graph lifecycle lock. In that valid ordering the
-        // graph has already completed normally; cancellation must not rewrite a
-        // completed graph's result.
-        assert!(matches!(
-            graph.wait_done_timeout(Duration::from_secs(30)),
-            Ok(()) | Err(lmflow::Error::Cancelled)
-        ));
+        // Input handles do not close on drop. Give wait_done a terminal
+        // condition whether cancellation or normal producer completion won.
+        graph.close_all_inputs();
+        let wait_result = graph.wait_done_timeout(Duration::from_secs(30));
+        match &wait_result {
+            Ok(()) | Err(lmflow::Error::Cancelled) => {}
+            _ => panic!("round {_round}: unexpected wait_done result: {wait_result:?}"),
+        }
         while poller.try_next().is_some() {}
     }
 
