@@ -117,9 +117,10 @@ struct DropOnWorkerProbe;
 impl Kernel for DropOnWorkerProbe {
     fn get_contract(c: &mut KernelContract) {
         c.input_any(0);
+        c.output_any(0);
     }
 
-    fn process(&mut self, _: &mut KernelCtx) -> lmflow::Result<()> {
+    fn process(&mut self, ctx: &mut KernelCtx) -> lmflow::Result<()> {
         DROP_WORKER_ENTERED_TX
             .get()
             .unwrap()
@@ -138,6 +139,8 @@ impl Kernel for DropOnWorkerProbe {
             .unwrap()
             .recv()
             .map_err(|error| Error::Kernel(error.to_string()))?;
+        let packet = ctx.take_input(0);
+        ctx.emit(0, packet)?;
         Ok(())
     }
 
@@ -170,8 +173,9 @@ fn dropping_last_graph_reference_on_worker_does_not_join_itself() {
     register_kernel::<DropOnWorkerProbe>("DropOnWorkerProbe").unwrap();
     let graph = common::graph_from_yaml(
         "executors: [{name: worker, type: ThreadPoolExecutor, num_threads: 1}]
-nodes: [{kernel: DropOnWorkerProbe, executor: worker, input_ports: [in]}]
-input_ports: [in]",
+nodes: [{kernel: DropOnWorkerProbe, executor: worker, input_ports: [in], output_ports: [out]}]
+input_ports: [in]
+output_ports: [out]",
     )
     .unwrap();
     graph.start().unwrap();
