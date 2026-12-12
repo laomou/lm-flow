@@ -22,6 +22,8 @@
 #define LMFLOW_OPENCV_HPP_
 
 #include <opencv2/core.hpp>
+#include <cstdint>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -58,15 +60,68 @@ inline int32_t DtypeFromCv(int cv_depth) {
 
 /// 把 LMFlowBuffer 包成 cv::Mat —— 零拷贝,不接管所有权。
 /// 约定:ndim==2 视作单通道 [H,W];ndim==3 视作 [H,W,C]。
+/// 仅接受 cv::Mat 无需复制即可表示的 CPU 布局:内层像素/通道连续,行步长非负且
+/// 不小于打包行字节数;行填充合法,负步长、转置、planar 等布局会抛出 invalid_argument。
 /// 返回的 Mat 仅在底层 Packet 存活期间有效。
 inline cv::Mat CvWrap(const LMFlowBuffer& b) {
   if (b.ndim != 2 && b.ndim != 3) {
     throw std::invalid_argument("flow: cv::Mat only supports buffers with ndim 2 or 3");
   }
-  const int rows = static_cast<int>(b.shape[0]);
-  const int cols = static_cast<int>(b.shape[1]);
-  const int chan = (b.ndim == 3) ? static_cast<int>(b.shape[2]) : 1;
-  return cv::Mat(rows, cols, CV_MAKETYPE(CvDepth(b.dtype), chan), b.data,
+  if (b.device != LMFLOW_DEVICE_CPU) {
+    throw std::invalid_argument("flow: cv::Mat only supports CPU buffers");
+  }
+  const auto dimension = [](int64_t value, int axis) -> int {
+    if (value < 0 || value > std::numeric_limits<int>::max()) {
+      throw std::invalid_argument("flow: cv::Mat shape[" + std::to_string(axis) +
+                                  "] must fit in a non-negative int, got " +
+                                  std::to_string(value));
+    }
+    return static_cast<int>(value);
+  };
+  const int rows = dimension(b.shape[0], 0);
+  const int cols = dimension(b.shape[1], 1);
+  const int chan = (b.ndim == 3) ? dimension(b.shape[2], 2) : 1;
+  if (chan < 1 || chan > CV_CN_MAX) {
+    throw std::invalid_argument("flow: cv::Mat channel count must be in 1.." +
+                                std::to_string(CV_CN_MAX) + ", got " + std::to_string(chan));
+  }
+
+  const int depth = CvDepth(b.dtype);
+  const int64_t element_size = static_cast<int64_t>(CV_ELEM_SIZE1(depth));
+  const int64_t pixel_size = static_cast<int64_t>(chan) * element_size;
+  if (b.strides[1] != pixel_size) {
+    throw std::invalid_argument("flow: cv::Mat requires stride[1] to equal channels * dtype size (" +
+                                std::to_string(pixel_size) + "), got " +
+                                std::to_string(b.strides[1]));
+  }
+  if (b.ndim == 3 && b.strides[2] != element_size) {
+    throw std::invalid_argument("flow: cv::Mat requires stride[2] to equal dtype size (" +
+                                std::to_string(element_size) + "), got " +
+                                std::to_string(b.strides[2]));
+  }
+
+  const int64_t row_bytes = static_cast<int64_t>(cols) * pixel_size;
+  if (b.strides[0] < 0) {
+    throw std::invalid_argument("flow: cv::Mat requires a non-negative stride[0], got " +
+                                std::to_string(b.strides[0]));
+  }
+  if (rows > 0 && cols > 0 && b.strides[0] == 0) {
+    throw std::invalid_argument("flow: cv::Mat requires a positive stride[0] for a non-empty view");
+  }
+  if (rows > 0 && cols > 0 && b.strides[0] < row_bytes) {
+    throw std::invalid_argument("flow: cv::Mat stride[0] (" + std::to_string(b.strides[0]) +
+                                ") is smaller than packed row bytes (" + std::to_string(row_bytes) +
+                                ")");
+  }
+  if (static_cast<uint64_t>(b.strides[0]) >
+      static_cast<uint64_t>(std::numeric_limits<size_t>::max())) {
+    throw std::invalid_argument("flow: cv::Mat stride[0] does not fit in size_t");
+  }
+  if (rows > 0 && cols > 0 && b.data == nullptr) {
+    throw std::invalid_argument("flow: cv::Mat data is null for a non-empty view");
+  }
+
+  return cv::Mat(rows, cols, CV_MAKETYPE(depth, chan), b.data,
                  static_cast<size_t>(b.strides[0]));
 }
 

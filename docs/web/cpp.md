@@ -1216,7 +1216,11 @@ Packet   AdoptMat(cv::Mat&& m);                         // zero-copy, OpenCV-own
 ```
 
 `ndim == 2` is treated as single-channel `[H, W]`; `ndim == 3` as `[H, W, C]`. A returned `cv::Mat`
-is valid only while the underlying `Packet` lives.
+is valid only while the underlying `Packet` lives. `CvWrap` accepts only CPU layouts that
+`cv::Mat` can represent without copying: pixels and channels must be contiguous, and the row
+stride must be non-negative and at least the packed row size. Row padding is valid. Negative or
+zero row strides on non-empty views, transposed/planar layouts, column padding, and unsupported
+shapes or channel counts are rejected with `std::invalid_argument`.
 
 Use `AdoptMat(std::move(mat))` when an existing OpenCV allocation should enter the graph without
 copying. It retains a `cv::Mat` header, so normal Mats and non-contiguous ROIs remain alive through

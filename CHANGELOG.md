@@ -8,6 +8,14 @@ Three artifacts ship from one version number: the `lmflow` crate on crates.io, t
 `pylmflow` wheel on PyPI (imported as `lmflow`), and the per-platform native SDK attached
 to each GitHub Release.
 
+## [Unreleased]
+
+### Fixed
+
+- **OpenCV adapter validates buffer layouts before wrapping.** `CvWrap`, `CvView`, and
+  `CvMutable` now reject negative or undersized row strides and non-contiguous pixel/channel
+  strides instead of constructing an invalid `cv::Mat`. Row-padded images remain supported.
+
 ## [0.4.1] — 2026-12-11
 
 ### Changed
