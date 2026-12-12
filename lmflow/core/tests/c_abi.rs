@@ -8,7 +8,7 @@ mod common;
 
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc, Barrier, Once,
 };
 
@@ -25,11 +25,17 @@ fn graph_free_racing_with_c_abi_lookups_keeps_in_flight_slots_alive() {
         let handle = graph as usize;
         let barrier = Arc::new(Barrier::new(2));
         let worker_barrier = barrier.clone();
+        let free_done = Arc::new(AtomicBool::new(false));
+        let worker_free_done = free_done.clone();
         let worker = std::thread::spawn(move || {
             let graph = handle as *mut LMFlowGraph;
             // Ensure the worker has entered the C ABI before free races with later lookups.
             let _ = unsafe { lmflow_graph_state(graph) };
             worker_barrier.wait();
+            while !worker_free_done.load(Ordering::Acquire) {
+                let _ = unsafe { lmflow_graph_state(graph) };
+                std::hint::spin_loop();
+            }
             for _ in 0..256 {
                 let _ = unsafe { lmflow_graph_state(graph) };
             }
@@ -37,6 +43,7 @@ fn graph_free_racing_with_c_abi_lookups_keeps_in_flight_slots_alive() {
 
         barrier.wait();
         unsafe { lmflow_graph_free(graph) };
+        free_done.store(true, Ordering::Release);
         worker.join().expect("concurrent graph lookup worker panicked");
         // Once removed, the stale opaque value is only a registry key and resolves safely.
         assert_eq!(unsafe { lmflow_graph_state(graph) }, 0);
