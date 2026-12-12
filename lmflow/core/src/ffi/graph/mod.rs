@@ -5,6 +5,7 @@
 #![allow(clippy::missing_safety_doc)]
 
 use std::ffi::c_void;
+use std::sync::Mutex;
 
 use crate::graph::{Graph, Poller, State};
 use crate::runtime;
@@ -31,25 +32,26 @@ pub use observer::*;
 /// 之后再用只会得到「图已结束」的错误,而不是 use-after-free。
 #[derive(Default)]
 pub struct GraphSlot {
-    graph: Option<Graph>,
+    graph: Mutex<Option<Graph>>,
 }
 
-unsafe fn slot_mut<'a>(g: *mut LMFlowGraph) -> Option<&'a mut GraphSlot> {
-    if g.is_null() {
-        None
-    } else {
-        Some(&mut *(g as *mut GraphSlot))
-    }
+unsafe fn slot_ref<'a>(g: *mut LMFlowGraph) -> Option<&'a GraphSlot> {
+    if g.is_null() { None } else { Some(&*(g as *const GraphSlot)) }
+}
+
+unsafe fn graph_snapshot(g: *mut LMFlowGraph) -> Option<Graph> {
+    let slot = slot_ref(g)?;
+    slot.graph.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 unsafe fn with_graph<F: FnOnce(&Graph) -> i32>(g: *mut LMFlowGraph, f: F) -> i32 {
-    match slot_mut(g).and_then(|s| s.graph.as_ref()) {
-        Some(gr) => f(gr),
+    match graph_snapshot(g) {
+        Some(graph) => f(&graph),
         None => fail(Error::State("graph not yet initialized".into())),
     }
 }
 
-// Shared graph handle lookup used by submodules.
-pub(super) unsafe fn graph_of<'a>(g: *mut LMFlowGraph) -> Option<&'a Graph> {
-    slot_mut(g).and_then(|s| s.graph.as_ref())
+// Return an owned Arc-backed snapshot; never expose a reference protected only by the slot lock.
+pub(super) unsafe fn graph_of(g: *mut LMFlowGraph) -> Option<Graph> {
+    graph_snapshot(g)
 }

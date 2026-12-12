@@ -36,10 +36,11 @@ pub unsafe extern "C" fn lmflow_graph_init_from_yaml(
     yaml: *const c_char,
 ) -> i32 {
     guard(|| {
-        let Some(slot) = slot_mut(g) else {
+        let Some(slot) = slot_ref(g) else {
             return fail(Error::InvalidArg("graph handle is null".into()));
         };
-        if slot.graph.is_some() {
+        let mut graph = slot.graph.lock().unwrap_or_else(|e| e.into_inner());
+        if graph.is_some() {
             return fail(Error::State("graph already initialized".into()));
         }
         let Some(text) = cstr(yaml) else {
@@ -47,7 +48,7 @@ pub unsafe extern "C" fn lmflow_graph_init_from_yaml(
         };
         match Graph::from_yaml(text) {
             Ok(gr) => {
-                slot.graph = Some(gr);
+                *graph = Some(gr);
                 code::OK
             }
             Err(e) => fail(e),
@@ -61,7 +62,7 @@ pub unsafe extern "C" fn lmflow_graph_init_from_yaml_file(
     path: *const c_char,
 ) -> i32 {
     guard(|| {
-        let Some(slot) = slot_mut(g) else {
+        let Some(slot) = slot_ref(g) else {
             return fail(Error::InvalidArg("graph handle is null".into()));
         };
         if slot.graph.is_some() {
@@ -72,7 +73,7 @@ pub unsafe extern "C" fn lmflow_graph_init_from_yaml_file(
         };
         match Graph::from_yaml_file(p) {
             Ok(gr) => {
-                slot.graph = Some(gr);
+                *graph = Some(gr);
                 code::OK
             }
             Err(e) => fail(e),
@@ -150,11 +151,7 @@ pub unsafe extern "C" fn lmflow_graph_wait_until_idle_timeout(g: *mut LMFlowGrap
 #[no_mangle]
 pub unsafe extern "C" fn lmflow_graph_pump_step(g: *mut LMFlowGraph) -> bool {
     guard_val(false, || {
-        let Some(slot) = slot_mut(g) else {
-            last_error::set("graph handle is null");
-            return false;
-        };
-        let Some(graph) = slot.graph.as_ref() else {
+        let Some(graph) = graph_of(g) else {
             last_error::set("graph not yet initialized");
             return false;
         };
@@ -165,11 +162,7 @@ pub unsafe extern "C" fn lmflow_graph_pump_step(g: *mut LMFlowGraph) -> bool {
 #[no_mangle]
 pub unsafe extern "C" fn lmflow_graph_pump_steps(g: *mut LMFlowGraph, max_steps: usize) -> usize {
     guard_val(0, || {
-        let Some(slot) = slot_mut(g) else {
-            last_error::set("graph handle is null");
-            return 0;
-        };
-        let Some(graph) = slot.graph.as_ref() else {
+        let Some(graph) = graph_of(g) else {
             last_error::set("graph not yet initialized");
             return 0;
         };
@@ -217,7 +210,7 @@ pub unsafe extern "C" fn lmflow_graph_resume(g: *mut LMFlowGraph) {
 #[no_mangle]
 pub unsafe extern "C" fn lmflow_graph_last_error(g: *mut LMFlowGraph) -> *const c_char {
     guard_val(c"".as_ptr(), || {
-        match slot_mut(g).and_then(|s| s.graph.as_ref()) {
+        match graph_of(g).as_ref() {
             Some(gr) => gr.inner().shared.error_cstr(),
             None => c"".as_ptr(),
         }
@@ -226,7 +219,7 @@ pub unsafe extern "C" fn lmflow_graph_last_error(g: *mut LMFlowGraph) -> *const 
 
 #[no_mangle]
 pub unsafe extern "C" fn lmflow_graph_state(g: *mut LMFlowGraph) -> i32 {
-    guard_val(0, || match slot_mut(g).and_then(|s| s.graph.as_ref()) {
+    guard_val(0, || match graph_of(g).as_ref() {
         Some(gr) => gr.state() as i32,
         None => State::Created as i32,
     })

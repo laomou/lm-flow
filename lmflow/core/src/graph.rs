@@ -175,6 +175,7 @@ impl GraphInner {
 /// and joins the worker threads. After termination, [`reset`](Graph::reset) puts the graph back to
 /// a startable state while keeping already-opened kernel instances alive, so an expensive one-off
 /// such as loading a model is not repeated.
+#[derive(Clone)]
 pub struct Graph {
     inner: Arc<GraphInner>,
 }
