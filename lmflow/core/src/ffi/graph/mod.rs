@@ -55,5 +55,5 @@ unsafe fn with_graph<F: FnOnce(&Graph) -> i32>(g: *mut LMFlowGraph, f: F) -> i32
 // mutable references to GraphSlot and operations outlive the short-lived slot lock.
 pub(super) unsafe fn graph_of(g: *mut LMFlowGraph) -> Option<Graph> {
     let slot = slot(g)?;
-    slot.graph.lock().ok()?.as_ref().cloned()
+    slot.graph.lock().ok()?.as_ref().map(Graph::snapshot)
 }

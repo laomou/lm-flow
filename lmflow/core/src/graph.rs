@@ -171,8 +171,8 @@ impl GraphInner {
 /// the inputs ([`close_all_inputs`](Graph::close_all_inputs)) and waiting for the pipeline to
 /// drain ([`wait_done`](Graph::wait_done)).
 ///
-/// Every method takes `&self`. Cloned handles share the graph lifetime; dropping the last handle
-/// shuts the graph down and joins the worker threads. After termination, [`reset`](Graph::reset) puts the graph back to
+/// Every method takes `&self`. Internal FFI snapshots share the graph lifetime; the owning handle
+/// remains responsible for shutting the graph down and joining worker threads. After termination, [`reset`](Graph::reset) puts the graph back to
 /// a startable state while keeping already-opened kernel instances alive, so an expensive one-off
 /// such as loading a model is not repeated.
 struct GraphOwner {
@@ -205,7 +205,6 @@ impl Drop for GraphOwner {
     }
 }
 
-#[derive(Clone)]
 pub struct Graph {
     inner: Arc<GraphInner>,
     // Keeps shutdown responsibility alive across owned FFI snapshots.
@@ -240,6 +239,14 @@ impl Graph {
 
     pub fn inner(&self) -> &Arc<GraphInner> {
         &self.inner
+    }
+
+    /// Create an internal handle snapshot that keeps the graph's shutdown owner alive.
+    pub(super) fn snapshot(&self) -> Self {
+        Self {
+            inner: self.inner.clone(),
+            _owner: self._owner.clone(),
+        }
     }
 
     /// 注入常量输入。必须在 `start` 之前。
