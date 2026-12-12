@@ -201,6 +201,9 @@ class Context {
   /// ARM 统一内存与软件实现为真 —— 此时上传/下载直接映射,不需要 staging。
   bool unified_memory() const { return unified_memory_; }
 
+  /// 当前物理设备的 compute dispatch 上限。
+  const VkPhysicalDeviceLimits& compute_limits() const { return properties_.limits; }
+
   /// 单队列 + 单时间线,故「分配命令缓冲 + 记录 + 提交」整段由这把锁保护。
   ///
   /// 注意:正因为只有一条队列且提交串行,**每线程 command pool 在这里买不到东西** ——
@@ -763,6 +766,7 @@ class Context {
       throw std::runtime_error(
           "flow/vk: no device with a compute queue and timeline semaphore support");
     }
+    vkGetPhysicalDeviceProperties(physical_, &properties_);
 
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo queue_info{};
@@ -903,6 +907,7 @@ class Context {
   VkQueue queue_ = VK_NULL_HANDLE;
   uint32_t queue_family_ = 0;
   VkPhysicalDeviceMemoryProperties memory_properties_{};
+  VkPhysicalDeviceProperties properties_{};
   bool unified_memory_ = false;
   VkSemaphore timeline_ = VK_NULL_HANDLE;
   uint64_t timeline_value_ = 0;
@@ -1584,10 +1589,81 @@ struct DispatchSpec {
   int32_t dtype = 0;                      ///< 0 = 沿用输入的 dtype
   int ndim = 0;                           ///< 0 = 沿用输入的 ndim/shape
   const int64_t* shape = nullptr;         ///< ndim 非 0 时必填
-  int work_dim = 0;                       ///< 0 = 1 维,按输出元素数
+  /// 0 = 按输出元素数铺 1 维;[1,3] = 只使用前 work_dim 个维度。
+  int work_dim = 0;
   uint32_t global[3] = {0, 0, 0};         ///< 要覆盖的工作项数
+  /// 有效维度(work_dim 为 0 时为 1 维)必须 > 0,且与 shader 的 local_size 一致。
   uint32_t local_size[3] = {64, 1, 1};    ///< 须与 shader 的 local_size 一致
 };
+
+namespace detail {
+
+/// 默认 1 维 dispatch 的工作项数。Vulkan 的 group count 是 uint32_t,因此输出元素数
+/// 也必须能放进 uint32_t;这里在分配输出前用宽整数检查乘积与上界。
+inline uint64_t DefaultDispatchOutputElements(const int64_t* shape, int ndim) {
+  uint64_t elements = 1;
+  for (int i = 0; i < ndim; ++i) {
+    if (shape[i] <= 0) {
+      throw std::invalid_argument("flow/vk: dispatch output dimensions must be positive");
+    }
+    const uint64_t dim = static_cast<uint64_t>(shape[i]);
+    if (dim > UINT32_MAX || elements > UINT32_MAX / dim) {
+      throw std::invalid_argument("flow/vk: dispatch output element count exceeds UINT32_MAX");
+    }
+    elements *= dim;
+  }
+  return elements;
+}
+
+struct DispatchPlan {
+  uint32_t groups[3] = {1, 1, 1};
+};
+
+/// 在分配输出与编译 shader 之前验证 dispatch,并用 uint64_t 计算工作组数,避免
+/// `global + local - 1` 与 `static_cast<uint32_t>(output.element_count())` 的溢出。
+inline DispatchPlan PlanDispatch(const DispatchSpec& spec, uint64_t output_elements,
+                                 const VkPhysicalDeviceLimits& limits) {
+  if (spec.work_dim < 0 || spec.work_dim > 3) {
+    throw std::invalid_argument("flow/vk: DispatchSpec.work_dim must be within [0, 3]");
+  }
+  if (spec.work_dim == 0 &&
+      (output_elements == 0 || output_elements > UINT32_MAX)) {
+    throw std::invalid_argument(
+        "flow/vk: default dispatch output element count must be within [1, UINT32_MAX]");
+  }
+  const int work_dim = spec.work_dim == 0 ? 1 : spec.work_dim;
+  DispatchPlan plan;
+  uint64_t invocations = 1;
+  for (int i = 0; i < 3; ++i) {
+    uint32_t global = 1;
+    uint32_t local = 1;
+    if (i < work_dim) {
+      global = spec.work_dim == 0 && i == 0 ? static_cast<uint32_t>(output_elements)
+                                           : spec.global[i];
+      local = spec.local_size[i];
+      if (global == 0 || local == 0) {
+        throw std::invalid_argument(
+            "flow/vk: active DispatchSpec.global/local_size entries must be positive");
+      }
+    }
+    if (local > limits.maxComputeWorkGroupSize[i]) {
+      throw std::invalid_argument("flow/vk: local_size exceeds maxComputeWorkGroupSize");
+    }
+    if (invocations > limits.maxComputeWorkGroupInvocations / local) {
+      throw std::invalid_argument(
+          "flow/vk: local_size product exceeds maxComputeWorkGroupInvocations");
+    }
+    invocations *= local;
+    const uint64_t groups = (static_cast<uint64_t>(global) + local - 1) / local;
+    if (groups > limits.maxComputeWorkGroupCount[i]) {
+      throw std::invalid_argument("flow/vk: group count exceeds maxComputeWorkGroupCount");
+    }
+    plan.groups[i] = static_cast<uint32_t>(groups);
+  }
+  return plan;
+}
+
+}  // namespace detail
 
 /// 把一个 compute dispatch 入队,产出新的设备负载。
 ///
@@ -1613,25 +1689,15 @@ inline Image Enqueue(const Image& input, const DispatchSpec& spec, const uint32_
   } else {
     for (int i = 0; i < input.ndim(); ++i) shape[i] = input.shape(i);
   }
+  const uint64_t output_elements =
+      spec.work_dim == 0 ? detail::DefaultDispatchOutputElements(shape, out_ndim) : 0;
+  const detail::DispatchPlan plan =
+      detail::PlanDispatch(spec, output_elements, context->compute_limits());
   Image output =
       Image::Allocate(context, spec.dtype != 0 ? spec.dtype : input.dtype(), out_ndim, shape);
 
   const Context::Program& program =
       context->ProgramFor(spirv, spirv_words, entry, push_constant_bytes);
-
-  // 默认按**输出**元素数铺 1 维 —— 写的是输出,输入可能更大或更小。
-  uint32_t global[3] = {static_cast<uint32_t>(output.element_count()), 1, 1};
-  uint32_t local[3] = {spec.local_size[0], spec.local_size[1], spec.local_size[2]};
-  const int work_dim = spec.work_dim != 0 ? spec.work_dim : 1;
-  if (spec.work_dim != 0) {
-    for (int i = 0; i < work_dim; ++i) global[i] = spec.global[i];
-  }
-  uint32_t groups[3] = {1, 1, 1};
-  for (int i = 0; i < 3; ++i) {
-    const uint32_t l = local[i] != 0 ? local[i] : 1;
-    groups[i] = (global[i] + l - 1) / l;
-    if (groups[i] == 0) groups[i] = 1;
-  }
 
   uint64_t signalled = 0;
   VkCommandBuffer command_buffer = VK_NULL_HANDLE;
@@ -1671,7 +1737,7 @@ inline Image Enqueue(const Image& input, const DispatchSpec& spec, const uint32_
       vkCmdPushConstants(command_buffer, program.pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
                          push_constant_bytes, push_constants);
     }
-    vkCmdDispatch(command_buffer, groups[0], groups[1], groups[2]);
+    vkCmdDispatch(command_buffer, plan.groups[0], plan.groups[1], plan.groups[2]);
     Check(vkEndCommandBuffer(command_buffer), "vkEndCommandBuffer");
 
     signalled = context->SubmitLocked(command_buffer, input.ready());
