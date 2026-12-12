@@ -37,7 +37,7 @@ fn graph_free_racing_with_c_abi_lookups_keeps_in_flight_slots_alive() {
     )
     .unwrap();
     for _ in 0..64 {
-        let graph = unsafe { lmflow_graph_new() };
+        let graph = lmflow_graph_new();
         assert!(!graph.is_null());
         assert_eq!(
             unsafe { lmflow_graph_init_from_yaml(graph, yaml.as_ptr()) },
