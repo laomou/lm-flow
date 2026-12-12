@@ -669,7 +669,11 @@ LMFlowStatus lmflow_graph_start(LMFlowGraph*);
  * 复位后队列/统计/时间戳状态归零;已注入的 side packet 与已注册的 poller/observer
  * 保留 —— 宿主可复用同一 poller 句柄取下一轮输出。 */
 LMFlowStatus lmflow_graph_reset(LMFlowGraph*);
-void lmflow_graph_free(LMFlowGraph*); /* 未结束时先 cancel + wait;正常完成状态保留 */
+/* 释放图句柄。未结束时先 cancel + wait;正常完成状态保留。
+ * 同一 LMFlowGraph* 可被多个线程并发调用普通图 API,但调用方必须保证
+ * lmflow_graph_free 不与任何使用该句柄的 API 调用并发;free 返回后句柄失效。
+ * Python 绑定内部提供此生命周期屏障。输入/输出句柄有独立所有权。 */
+void lmflow_graph_free(LMFlowGraph*);
 
 /* ---------- 图输入 ----------
  * 句柄式为热路径推荐用法(免去每包按名字查表);句柄由调用方拥有,须用

@@ -4,6 +4,13 @@ The engine exposes exactly one stable interface: the **C ABI** declared in
 [`lmflow/flow.h`](https://github.com/laomou/lm-flow/blob/main/lmflow/include/lmflow/flow.h). Everything
 else is optional convenience layered on top of it:
 
+The C ABI permits concurrent operations on the same live graph handle, but the host
+must serialize `lmflow_graph_free` against every other call using that handle. A raw
+C handle cannot protect a caller that frees its own storage while another thread is
+entering the API. The Python binding supplies an in-flight-call barrier for this
+lifecycle transition; direct C/C++ ABI users must provide equivalent host-side
+synchronization.
+
 | Header | Purpose | Part of the ABI? |
 |---|---|---|
 | [`flow.h`](https://github.com/laomou/lm-flow/blob/main/lmflow/include/lmflow/flow.h) | The C ABI — graphs, packets, kernels, contexts. Pure C, includable from C and C++. | **Yes — the only stable interface** |
