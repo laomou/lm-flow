@@ -72,7 +72,6 @@ if(LMFLOW_BUILD_VULKAN_ADAPTER AND LMFLOW_BUILD_TESTS
     lmflow_vulkan_pool_test
     lmflow_vulkan_resize_test
     lmflow_vulkan_resize_test_staging
-    lmflow_vulkan_chain_test
     PROPERTIES SKIP_RETURN_CODE 77)
 
   # VkAffine 数值 + 多算子 GPU 驻留链(VkUpload→VkResize→VkAffine→VkDownload,中间不落主机)。
@@ -81,6 +80,7 @@ if(LMFLOW_BUILD_VULKAN_ADAPTER AND LMFLOW_BUILD_TESTS
   target_link_libraries(lmflow_vulkan_chain_test PRIVATE lmflow::vulkan_kernels)
   add_dependencies(lmflow_vulkan_chain_test flow_engine)
   add_test(NAME lmflow_vulkan_chain_test COMMAND lmflow_vulkan_chain_test)
+  set_tests_properties(lmflow_vulkan_chain_test PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
 if(LMFLOW_BUILD_VULKAN_ADAPTER AND LMFLOW_BUILD_BENCHMARKS
