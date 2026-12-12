@@ -1259,7 +1259,6 @@ output_ports: ["out"]
     );
 }
 
-
 /// Concurrent close must linearize with input sends: every send that returns
 /// Ok is delivered exactly once, and every send after close is rejected.
 /// The accepted set is intentionally nondeterministic; the invariant is not.
