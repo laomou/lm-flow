@@ -617,6 +617,14 @@ jobs:
           cmake --build build-opencl --parallel
           ctest --test-dir build-opencl -R lmflow_opencl_test --output-on-failure
           cmake --install build-opencl --prefix /tmp/lmflow-opencl-sdk
+      - name: 无 OpenCL 设备时测试应报告 skipped
+        run: |
+          # Force the loader to see no ICDs; every adapter test must be skipped.
+          env OCL_ICD_VENDORS=/tmp/lmflow-no-opencl.icd \
+            ctest --test-dir build-opencl -R "^lmflow_opencl_" --output-on-failure \
+            > /tmp/lmflow-opencl-no-device.log 2>&1
+          cat /tmp/lmflow-opencl-no-device.log
+          test "$(grep -c "\*\*\*Skipped" /tmp/lmflow-opencl-no-device.log)" -eq 4
       - name: 已安装 OpenCL component 可消费
         run: |
           cmake -S lmflow/adapters/opencl/tests/consumer -B /tmp/lmflow-opencl-consumer-build \
@@ -651,6 +659,15 @@ jobs:
           cmake --build build-vulkan --parallel
           ctest --test-dir build-vulkan -R lmflow_vulkan_test --output-on-failure
           cmake --install build-vulkan --prefix /tmp/lmflow-vulkan-sdk
+      - name: 无 Vulkan 设备时测试应报告 skipped
+        run: |
+          # Force the loader to see no ICDs; every adapter test must be skipped.
+          env VK_ICD_FILENAMES=/tmp/lmflow-no-vulkan.json \
+            VK_DRIVER_FILES=/tmp/lmflow-no-vulkan.json \
+            ctest --test-dir build-vulkan -R "^lmflow_vulkan_" --output-on-failure \
+            > /tmp/lmflow-vulkan-no-device.log 2>&1
+          cat /tmp/lmflow-vulkan-no-device.log
+          test "$(grep -c "\*\*\*Skipped" /tmp/lmflow-vulkan-no-device.log)" -eq 5
       - name: 已安装 Vulkan component 可消费
         run: |
           cmake -S lmflow/adapters/vulkan/tests/consumer -B /tmp/lmflow-vulkan-consumer-build \
