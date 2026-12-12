@@ -52,11 +52,54 @@ pub struct TraceEvent {
     pub input_ts: i64,
 }
 
+struct ThreadSlot {
+    id: Option<ThreadId>,
+    refs: usize,
+}
+
 struct Inner {
     events: VecDeque<TraceEvent>,
     capacity: usize,
     tids: HashMap<ThreadId, u32>,
-    next_tid: u32,
+    slots: Vec<ThreadSlot>,
+    free_slots: Vec<u32>,
+}
+
+impl Inner {
+    fn retain_thread(&mut self, id: ThreadId) -> u32 {
+        if let Some(&tid) = self.tids.get(&id) {
+            self.slots[tid as usize].refs += 1;
+            return tid;
+        }
+
+        let tid = if let Some(tid) = self.free_slots.pop() {
+            let slot = &mut self.slots[tid as usize];
+            debug_assert!(slot.id.is_none());
+            slot.id = Some(id);
+            slot.refs = 1;
+            tid
+        } else {
+            let tid = u32::try_from(self.slots.len()).expect("trace thread lane count exceeds u32");
+            self.slots.push(ThreadSlot {
+                id: Some(id),
+                refs: 1,
+            });
+            tid
+        };
+        self.tids.insert(id, tid);
+        tid
+    }
+
+    fn release_thread(&mut self, tid: u32) {
+        let slot = &mut self.slots[tid as usize];
+        debug_assert!(slot.refs > 0);
+        slot.refs -= 1;
+        if slot.refs == 0 {
+            let id = slot.id.take().expect("active trace thread slot has no id");
+            self.tids.remove(&id);
+            self.free_slots.push(tid);
+        }
+    }
 }
 
 /// 有界 trace 事件环(FIFO,满了丢最旧)。
@@ -65,36 +108,35 @@ pub struct TraceRing {
 }
 
 impl TraceRing {
-    /// 建一个容量为 `capacity` 条的环。每条 [`TraceEvent`] 40 字节,故 `capacity` 直接决定
-    /// 内存上限(如 4096 条 ≈ 160 KB)。引擎只在 `trace_capacity > 0` 时构造,但本构造器是
-    /// 公开 API,故 `0` 按 `1` 处理 —— 关键是任何输入下都必须有界。
+    /// 建一个容量为 `capacity` 条的环。每条 [`TraceEvent`] 40 字节,线程元数据也只保留仍被
+    /// 环内事件引用的线程,故 `capacity` 同时决定事件与线程元数据的内存上限(如 4096 条
+    /// ≈ 160 KB 事件)。引擎只在 `trace_capacity > 0` 时构造,但本构造器是公开 API,故 `0`
+    /// 按 `1` 处理 —— 关键是任何输入下都必须有界。
     pub fn new(capacity: usize) -> Self {
         Self {
             inner: Mutex::new(Inner {
                 events: VecDeque::with_capacity(capacity.min(1024)),
                 capacity: capacity.max(1),
                 tids: HashMap::new(),
-                next_tid: 0,
+                slots: Vec::new(),
+                free_slots: Vec::new(),
             }),
         }
     }
 
-    /// 记一条 span。满了丢最旧。线程号在本环内稳定分配(首次见到某线程即给一个递增小整数)。
+    /// 记一条 span。满了丢最旧。线程号在仍有事件引用它时保持稳定;最后一跳事件被淘汰后
+    /// 回收该泳道号,供后续线程复用,因此线程元数据不会随历史线程总数增长。
     pub fn record(&self, node: u32, phase: TracePhase, start_us: i64, dur_us: i64, input_ts: i64) {
         let id = std::thread::current().id();
         let mut g = self.inner.lock().expect("trace ring poisoned");
-        let tid = match g.tids.get(&id) {
-            Some(&t) => t,
-            None => {
-                let t = g.next_tid;
-                g.next_tid += 1;
-                g.tids.insert(id, t);
-                t
-            }
-        };
         if g.events.len() >= g.capacity {
-            g.events.pop_front();
+            let evicted = g
+                .events
+                .pop_front()
+                .expect("trace ring is non-empty when full");
+            g.release_thread(evicted.tid);
         }
+        let tid = g.retain_thread(id);
         g.events.push_back(TraceEvent {
             node,
             phase,
@@ -116,7 +158,8 @@ impl TraceRing {
         let mut g = self.inner.lock().expect("trace ring poisoned");
         g.events.clear();
         g.tids.clear();
-        g.next_tid = 0;
+        g.slots.clear();
+        g.free_slots.clear();
     }
 }
 
@@ -219,6 +262,7 @@ pub fn to_chrome_trace_json(events: &[TraceEvent], labels: &[(String, String)]) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{mpsc, Arc, Barrier};
 
     #[test]
     fn ring_is_bounded_and_drops_oldest() {
@@ -233,11 +277,143 @@ mod tests {
     }
 
     #[test]
+    fn thread_metadata_is_bounded_by_capacity() {
+        const CAPACITY: usize = 4;
+        const THREADS: usize = 128;
+        let ring = Arc::new(TraceRing::new(CAPACITY));
+        let barrier = Arc::new(Barrier::new(THREADS + 1));
+        let mut handles = Vec::with_capacity(THREADS);
+
+        // Keep every thread alive until all have recorded, so their ThreadIds are distinct.
+        for node in 0..THREADS {
+            let ring = Arc::clone(&ring);
+            let barrier = Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                ring.record(node as u32, TracePhase::Process, 0, 1, 0);
+                barrier.wait();
+            }));
+        }
+        barrier.wait();
+        barrier.wait();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        assert_eq!(ring.snapshot().len(), CAPACITY);
+        let g = ring.inner.lock().unwrap();
+        assert_eq!(g.tids.len(), CAPACITY, "only live lanes retain ThreadIds");
+        assert_eq!(
+            g.slots.len(),
+            CAPACITY,
+            "lane storage is bounded by capacity"
+        );
+        assert_eq!(
+            g.slots.iter().filter(|slot| slot.id.is_some()).count(),
+            CAPACITY,
+            "active lane count is bounded by capacity"
+        );
+        assert!(g.free_slots.is_empty(), "all retained events occupy lanes");
+        assert_eq!(
+            g.slots.iter().map(|slot| slot.refs).sum::<usize>(),
+            CAPACITY
+        );
+    }
+
+    #[test]
+    fn lane_ids_are_stable_until_last_event_is_evicted() {
+        let ring = Arc::new(TraceRing::new(2));
+        let barrier = Arc::new(Barrier::new(5));
+
+        let (tx_a, rx_a) = mpsc::channel();
+        let ring_a = Arc::clone(&ring);
+        let barrier_a = Arc::clone(&barrier);
+        let a = std::thread::spawn(move || {
+            ring_a.record(0, TracePhase::Process, 0, 1, 0);
+            ring_a.record(1, TracePhase::Process, 0, 1, 0);
+            tx_a.send(()).unwrap();
+            barrier_a.wait();
+        });
+        rx_a.recv().unwrap();
+        assert_eq!(
+            ring.snapshot().iter().map(|e| e.tid).collect::<Vec<_>>(),
+            vec![0, 0]
+        );
+
+        let (tx_b, rx_b) = mpsc::channel();
+        let ring_b = Arc::clone(&ring);
+        let barrier_b = Arc::clone(&barrier);
+        let b = std::thread::spawn(move || {
+            ring_b.record(2, TracePhase::Process, 0, 1, 0);
+            tx_b.send(()).unwrap();
+            barrier_b.wait();
+        });
+        rx_b.recv().unwrap();
+        {
+            let g = ring.inner.lock().unwrap();
+            assert_eq!(g.slots[0].refs, 1, "A still owns lane 0 after one eviction");
+            assert_eq!(g.slots[1].refs, 1, "B receives a different lane");
+        }
+        assert_eq!(
+            ring.snapshot().iter().map(|e| e.tid).collect::<Vec<_>>(),
+            vec![0, 1]
+        );
+
+        let (tx_c, rx_c) = mpsc::channel();
+        let ring_c = Arc::clone(&ring);
+        let barrier_c = Arc::clone(&barrier);
+        let c = std::thread::spawn(move || {
+            ring_c.record(3, TracePhase::Process, 0, 1, 0);
+            tx_c.send(()).unwrap();
+            barrier_c.wait();
+        });
+        rx_c.recv().unwrap();
+        assert_eq!(
+            ring.snapshot().iter().map(|e| e.tid).collect::<Vec<_>>(),
+            vec![1, 0]
+        );
+        {
+            let g = ring.inner.lock().unwrap();
+            assert_eq!(
+                g.tids.len(),
+                2,
+                "A's ThreadId is released after its last event"
+            );
+            assert_eq!(g.slots[0].refs, 1, "C reuses A's former lane");
+            assert_eq!(g.slots[1].refs, 1, "B's lane remains active");
+        }
+
+        let (tx_d, rx_d) = mpsc::channel();
+        let ring_d = Arc::clone(&ring);
+        let barrier_d = Arc::clone(&barrier);
+        let d = std::thread::spawn(move || {
+            ring_d.record(4, TracePhase::Process, 0, 1, 0);
+            tx_d.send(()).unwrap();
+            barrier_d.wait();
+        });
+        rx_d.recv().unwrap();
+        let snap = ring.snapshot();
+        assert_eq!(snap.iter().map(|e| e.node).collect::<Vec<_>>(), vec![3, 4]);
+        assert_eq!(snap.iter().map(|e| e.tid).collect::<Vec<_>>(), vec![0, 1]);
+
+        barrier.wait();
+        for handle in [a, b, c, d] {
+            handle.join().unwrap();
+        }
+    }
+
+    #[test]
     fn clear_resets_events_and_tids() {
         let ring = TraceRing::new(4);
         ring.record(0, TracePhase::Open, 0, 1, 0);
         ring.clear();
         assert!(ring.snapshot().is_empty());
+        {
+            let g = ring.inner.lock().unwrap();
+            assert!(g.tids.is_empty());
+            assert!(g.slots.is_empty());
+            assert!(g.free_slots.is_empty());
+        }
         // 清空后线程号重新从 0 开始
         ring.record(0, TracePhase::Process, 0, 1, 0);
         assert_eq!(ring.snapshot()[0].tid, 0);
