@@ -110,7 +110,8 @@ for inspecting variance or checking thermal/power state.
 Run the runner's unit tests with:
 
 ```sh
-python -m unittest discover -s lmflow/benchmarks -p 'test_*.py'
+python lmflow/benchmarks/test_compare_reports.py
+python lmflow/benchmarks/test_repeat_benchmark.py
 ```
 
 For comparisons, `compare_reports.py` continues to use the aggregated median

@@ -84,7 +84,8 @@ jobs:
           timeout 300 cargo bench --bench throughput -- --test
           timeout 300 cargo bench --bench packet -- --test
       - name: Benchmark report tooling tests
-        run: python3 -m unittest discover -s lmflow/benchmarks -p 'test_*.py'
+        run: python3 lmflow/benchmarks/test_compare_reports.py
+          python3 lmflow/benchmarks/test_repeat_benchmark.py
       - name: CLI fmt/clippy/build/test(独立 crate)
         working-directory: lmflow/cli
         run: |
