@@ -1714,7 +1714,7 @@ output_ports: [out]
 
 
 class GraphCloseConcurrencyTests(unittest.TestCase):
-    def test_close_cancels_and_waits_for_inflight_wait_done(self):
+    def test_wait_cancel_and_close_are_safe_when_raced(self):
         yaml = """
 executors:
   - { name: cpu, type: ThreadPoolExecutor, num_threads: 1 }
@@ -1732,7 +1732,7 @@ output_ports: [out]
             self.assertTrue(CANCEL_STARTED.wait(timeout=2.0))
 
             wait_entered = threading.Event()
-            close_entered = threading.Event()
+            race_start = threading.Barrier(3)
             errors = []
 
             def wait_for_graph():
@@ -1740,26 +1740,38 @@ output_ports: [out]
                 try:
                     g.wait_done(timeout=5.0)
                 except RuntimeError:
-                    # close() cancels the graph; this is the expected terminal result.
+                    # Cancellation is the expected terminal result in this race.
+                    pass
+                except BaseException as error:
+                    errors.append(error)
+
+            def cancel_graph():
+                race_start.wait()
+                try:
+                    g.cancel()
+                except RuntimeError:
+                    # close() may win and reject a call that has not acquired a lease.
                     pass
                 except BaseException as error:
                     errors.append(error)
 
             def close_graph():
-                close_entered.set()
+                race_start.wait()
                 try:
                     g.close()
                 except BaseException as error:
                     errors.append(error)
 
             waiter = threading.Thread(target=wait_for_graph, daemon=True)
+            canceller = threading.Thread(target=cancel_graph, daemon=True)
             closer = threading.Thread(target=close_graph, daemon=True)
             waiter.start()
             self.assertTrue(wait_entered.wait(timeout=1.0))
-            # Give wait_done time to enter its GIL-released native call before close.
+            # Give wait_done time to enter its GIL-released native call before the race.
             time.sleep(0.01)
+            canceller.start()
             closer.start()
-            self.assertTrue(close_entered.wait(timeout=1.0))
+            race_start.wait()
             try:
                 time.sleep(0.01)
             finally:
@@ -1767,9 +1779,11 @@ output_ports: [out]
                 CANCEL_RELEASE.set()
 
             waiter.join(timeout=3.0)
+            canceller.join(timeout=3.0)
             closer.join(timeout=3.0)
             self.assertFalse(waiter.is_alive(), "wait_done did not leave during close")
-            self.assertFalse(closer.is_alive(), "close deadlocked behind wait_done")
+            self.assertFalse(canceller.is_alive(), "cancel did not leave during close")
+            self.assertFalse(closer.is_alive(), "close deadlocked behind active calls")
             self.assertEqual(errors, [])
             g.close()  # idempotent after the concurrent close
 
