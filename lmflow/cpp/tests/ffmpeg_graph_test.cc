@@ -261,13 +261,21 @@ void TestAvioSeekBounds() {
               static_cast<uint64_t>(std::numeric_limits<int64_t>::max()), 1,
               &position) == AVERROR(EOVERFLOW),
           "AVIO seek should reject signed addition overflow");
-  Require(lmflow::ffmpeg::CheckedAvioSeekPosition(
-              static_cast<uint64_t>(std::numeric_limits<int64_t>::max()), 0,
-              &position) == 0 &&
-              position == static_cast<size_t>(std::numeric_limits<int64_t>::max()),
-          "AVIO seek should accept the largest signed position when representable");
-  if (std::numeric_limits<size_t>::max() >
-      static_cast<size_t>(std::numeric_limits<int64_t>::max())) {
+  if (static_cast<uint64_t>(std::numeric_limits<size_t>::max()) >=
+      static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+    Require(lmflow::ffmpeg::CheckedAvioSeekPosition(
+                static_cast<uint64_t>(std::numeric_limits<int64_t>::max()), 0,
+                &position) == 0 &&
+                position == static_cast<size_t>(std::numeric_limits<int64_t>::max()),
+            "AVIO seek should accept the largest signed position when representable");
+  } else {
+    Require(lmflow::ffmpeg::CheckedAvioSeekPosition(
+                static_cast<uint64_t>(std::numeric_limits<int64_t>::max()), 0,
+                &position) == AVERROR(EOVERFLOW),
+            "AVIO seek should reject a position outside size_t range");
+  }
+  if (static_cast<uint64_t>(std::numeric_limits<size_t>::max()) >
+      static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
     Require(lmflow::ffmpeg::CheckedAvioSeekPosition(
                 static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) + 1,
                 0, &position) == AVERROR(EOVERFLOW),
