@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <limits>
 #include <memory>
 #include <string>
@@ -13,6 +14,8 @@
 #include "ffmpeg_common.hpp"
 
 namespace lmflow::ffmpeg {
+
+struct AudioDecoderTestAccess;
 
 struct AudioFrame {
   std::vector<float> samples;  // interleaved F32
@@ -204,7 +207,7 @@ inline bool FillAudioFrame(AVFrame* frame, const float* samples, int frames,
 
 class AudioDecoder {
  public:
-  ~AudioDecoder() = default;
+  ~AudioDecoder() { av_channel_layout_uninit(&input_layout_); }
 
   bool OpenMemory(const std::vector<uint8_t>& bytes, int target_sample_rate,
                   int target_channels, std::string* error,
@@ -232,6 +235,10 @@ class AudioDecoder {
       return true;
     }
     for (;;) {
+      if (!pending_frames_.empty()) {
+        *eof = false;
+        return PopPendingFrame(output);
+      }
       FramePtr frame(av_frame_alloc());
       if (!frame) {
         if (error) *error = "av_frame_alloc failed";
@@ -281,9 +288,21 @@ class AudioDecoder {
   }
 
  private:
+  friend struct AudioDecoderTestAccess;
+
   bool OpenCodec(int target_sample_rate, int target_channels, std::string* error,
                  AVCodecID expected_codec = AV_CODEC_ID_NONE,
                  const char* expected_format = nullptr) {
+    pending_frames_.clear();
+    resampler_.reset();
+    av_channel_layout_uninit(&input_layout_);
+    input_layout_ = AVChannelLayout{};
+    input_samples_since_origin_ = 0;
+    output_samples_since_origin_ = 0;
+    has_input_timeline_ = false;
+    has_output_timeline_ = false;
+    resampler_flushed_ = false;
+    eof_ = false;
     if (expected_format &&
         (!format_->iformat || !format_->iformat->name ||
          std::strcmp(format_->iformat->name, expected_format) != 0)) {
@@ -329,99 +348,229 @@ class AudioDecoder {
     return true;
   }
 
-  bool EnsureResampler(AVFrame* frame, std::string* error) {
-    if (resampler_ && frame->format == resampler_input_format_ &&
-        frame->sample_rate == input_sample_rate_ &&
-        frame->ch_layout.nb_channels == input_channels_) {
+  bool PopPendingFrame(AudioFrame* output) {
+    if (pending_frames_.empty()) return false;
+    *output = std::move(pending_frames_.front());
+    pending_frames_.pop_front();
+    return true;
+  }
+
+  static bool TimestampsClose(int64_t left, int64_t right) {
+    if (left == right) return true;
+    if (left > right) {
+      return right != std::numeric_limits<int64_t>::min() && left - right <= 1;
+    }
+    return left != std::numeric_limits<int64_t>::min() && right - left <= 1;
+  }
+
+  int64_t ExpectedInputTimestampUs() const {
+    return av_rescale_q(input_samples_since_origin_,
+                        AVRational{1, input_sample_rate_},
+                        AVRational{1, 1000000}) +
+           input_timestamp_origin_us_;
+  }
+
+  int64_t NextOutputTimestampUs() const {
+    return av_rescale_q(output_samples_since_origin_,
+                        AVRational{1, output_sample_rate_},
+                        AVRational{1, 1000000}) +
+           output_timestamp_origin_us_;
+  }
+
+  void ResetInputTimeline(int64_t timestamp_us) {
+    input_timestamp_origin_us_ = timestamp_us;
+    input_samples_since_origin_ = 0;
+    has_input_timeline_ = true;
+  }
+
+  void ResetTimelines(int64_t timestamp_us) {
+    ResetInputTimeline(timestamp_us);
+    output_timestamp_origin_us_ = timestamp_us;
+    output_samples_since_origin_ = 0;
+    has_output_timeline_ = true;
+  }
+
+  void AdvanceInputTimeline(int samples) {
+    input_samples_since_origin_ += samples;
+  }
+
+  void AdvanceOutputTimeline(int samples) {
+    output_samples_since_origin_ += samples;
+  }
+
+  bool ConvertResampler(const uint8_t** input_planes, int input_samples,
+                        bool flush, AudioFrame* output, std::string* error) {
+    const int64_t delay = swr_get_delay(resampler_.get(), input_sample_rate_);
+    const int64_t input_count = flush ? delay : delay + input_samples;
+    if (delay < 0 || input_count < 0) {
+      if (error) *error = "invalid resampler delay";
+      return false;
+    }
+    int64_t capacity = av_rescale_rnd(input_count, output_sample_rate_,
+                                      input_sample_rate_, AV_ROUND_UP);
+    if (capacity <= 0) {
+      if (!flush) {
+        if (error) *error = "invalid resampled audio frame size";
+        return false;
+      }
+      output->samples.clear();
+      output->sample_rate = output_sample_rate_;
+      output->channels = output_channels_;
+      output->timestamp_us = NextOutputTimestampUs();
       return true;
     }
-    input_sample_rate_ = frame->sample_rate;
-    input_channels_ = frame->ch_layout.nb_channels;
+    if (capacity > std::numeric_limits<int>::max()) {
+      capacity = std::numeric_limits<int>::max();
+    }
+    std::vector<float> samples(static_cast<size_t>(capacity) *
+                               output_channels_);
+    uint8_t* output_planes[1] = {reinterpret_cast<uint8_t*>(samples.data())};
+    const int converted =
+        swr_convert(resampler_.get(), output_planes, static_cast<int>(capacity),
+                    input_planes, input_samples);
+    if (converted < 0) {
+      if (error) {
+        *error = flush ? "swr_convert(flush) failed: " + AvError(converted)
+                       : "swr_convert failed: " + AvError(converted);
+      }
+      return false;
+    }
+    samples.resize(static_cast<size_t>(converted) * output_channels_);
+    output->samples = std::move(samples);
+    output->sample_rate = output_sample_rate_;
+    output->channels = output_channels_;
+    output->timestamp_us = NextOutputTimestampUs();
+    AdvanceOutputTimeline(converted);
+    return true;
+  }
+
+  bool DrainResamplerFrames(std::string* error) {
+    if (!resampler_) return true;
+    for (;;) {
+      AudioFrame frame;
+      if (!ConvertResampler(nullptr, 0, true, &frame, error)) return false;
+      if (frame.samples.empty()) return true;
+      pending_frames_.push_back(std::move(frame));
+    }
+  }
+
+  bool EnsureResampler(AVFrame* frame, bool force_reconfigure,
+                       bool* reconfigured, std::string* error) {
+    *reconfigured = false;
+    if (!force_reconfigure && resampler_ &&
+        frame->format == resampler_input_format_ &&
+        frame->sample_rate == input_sample_rate_ &&
+        frame->ch_layout.nb_channels == input_channels_ &&
+        av_channel_layout_compare(&frame->ch_layout, &input_layout_) == 0) {
+      return true;
+    }
+    if (frame->sample_rate <= 0 || frame->ch_layout.nb_channels <= 0 ||
+        frame->format < 0) {
+      if (error) *error = "invalid decoded audio frame format";
+      return false;
+    }
+
     AVChannelLayout output_layout{};
     av_channel_layout_default(&output_layout, output_channels_);
+    if (output_layout.nb_channels != output_channels_) {
+      av_channel_layout_uninit(&output_layout);
+      if (error) *error = "av_channel_layout_default failed";
+      return false;
+    }
+    AVChannelLayout new_input_layout{};
+    int result = av_channel_layout_copy(&new_input_layout, &frame->ch_layout);
+    if (result < 0) {
+      av_channel_layout_uninit(&output_layout);
+      if (error) *error = "av_channel_layout_copy failed: " + AvError(result);
+      return false;
+    }
     SwrContext* raw = nullptr;
-    int result = swr_alloc_set_opts2(
-        &raw, &frame->ch_layout, static_cast<AVSampleFormat>(frame->format),
-        input_sample_rate_, &output_layout, AV_SAMPLE_FMT_FLT, output_sample_rate_,
-        0, nullptr);
+    result = swr_alloc_set_opts2(&raw, &output_layout, AV_SAMPLE_FMT_FLT,
+                                 output_sample_rate_, &new_input_layout,
+                                 static_cast<AVSampleFormat>(frame->format),
+                                 frame->sample_rate, 0, nullptr);
     av_channel_layout_uninit(&output_layout);
     if (result < 0 || !raw) {
+      swr_free(&raw);
+      av_channel_layout_uninit(&new_input_layout);
       if (error) *error = "swr_alloc_set_opts2 failed: " + AvError(result);
       return false;
     }
-    resampler_.reset(raw);
-    resampler_input_format_ = frame->format;
-    result = swr_init(resampler_.get());
+    SwrContextPtr replacement(raw);
+    result = swr_init(replacement.get());
     if (result < 0) {
+      av_channel_layout_uninit(&new_input_layout);
       if (error) *error = "swr_init failed: " + AvError(result);
       return false;
     }
+    if (resampler_ && !DrainResamplerFrames(error)) {
+      av_channel_layout_uninit(&new_input_layout);
+      return false;
+    }
+
+    resampler_ = std::move(replacement);
+    av_channel_layout_uninit(&input_layout_);
+    input_layout_ = new_input_layout;
+    new_input_layout = AVChannelLayout{};
+    input_sample_rate_ = frame->sample_rate;
+    input_channels_ = frame->ch_layout.nb_channels;
+    resampler_input_format_ = frame->format;
+    resampler_flushed_ = false;
+    *reconfigured = true;
     return true;
   }
 
   bool ConvertFrame(AVFrame* frame, AudioFrame* output, std::string* error) {
-    if (!EnsureResampler(frame, error)) return false;
-    const int capacity = av_rescale_rnd(
-        swr_get_delay(resampler_.get(), input_sample_rate_) + frame->nb_samples,
-        output_sample_rate_, input_sample_rate_, AV_ROUND_UP);
-    if (capacity <= 0) {
-      if (error) *error = "invalid resampled audio frame size";
+    if (!frame) {
+      if (error) *error = "decoded audio frame is null";
       return false;
     }
-    std::vector<float> samples(static_cast<size_t>(capacity) * output_channels_);
-    uint8_t* output_planes[1] = {reinterpret_cast<uint8_t*>(samples.data())};
+    const bool has_input_timestamp =
+        frame->best_effort_timestamp != AV_NOPTS_VALUE;
+    int64_t input_timestamp_us = 0;
+    if (has_input_timestamp) {
+      input_timestamp_us =
+          TimestampUs(frame->best_effort_timestamp, stream_time_base_, 0);
+    } else if (has_input_timeline_) {
+      input_timestamp_us = ExpectedInputTimestampUs();
+    }
+    const bool discontinuity =
+        has_input_timeline_ && has_input_timestamp &&
+        !TimestampsClose(input_timestamp_us, ExpectedInputTimestampUs());
+
+    bool reconfigured = false;
+    if (!EnsureResampler(frame, discontinuity, &reconfigured, error))
+      return false;
+    if (!has_output_timeline_ || discontinuity) {
+      ResetTimelines(input_timestamp_us);
+    } else if (reconfigured) {
+      ResetInputTimeline(input_timestamp_us);
+    }
+
     const auto** input_planes =
         const_cast<const uint8_t**>(frame->extended_data);
-    const int converted = swr_convert(
-        resampler_.get(), output_planes, capacity, input_planes, frame->nb_samples);
-    if (converted < 0) {
-      if (error) *error = "swr_convert failed: " + AvError(converted);
+    AudioFrame converted;
+    if (!ConvertResampler(input_planes, frame->nb_samples, false, &converted,
+                          error)) {
       return false;
     }
-    samples.resize(static_cast<size_t>(converted) * output_channels_);
-    output->samples = std::move(samples);
-    output->sample_rate = output_sample_rate_;
-    output->channels = output_channels_;
-    output->timestamp_us = TimestampUs(frame->best_effort_timestamp,
-                                       stream_time_base_, fallback_us_);
-    const int64_t duration_us = av_rescale_q(converted, AVRational{1, output_sample_rate_},
-                                             AVRational{1, 1000000});
-    fallback_us_ = NextFallbackTimestampUs(output->timestamp_us, duration_us);
-    return true;
+    AdvanceInputTimeline(frame->nb_samples);
+    pending_frames_.push_back(std::move(converted));
+    return PopPendingFrame(output);
   }
 
   bool DrainResampler(AudioFrame* output, std::string* error) {
-    if (!resampler_) {
+    if (!resampler_ || resampler_flushed_) {
       resampler_flushed_ = true;
       return false;
     }
-    const int capacity = av_rescale_rnd(
-        swr_get_delay(resampler_.get(), input_sample_rate_), output_sample_rate_,
-        input_sample_rate_, AV_ROUND_UP);
-    if (capacity <= 0) {
+    AudioFrame frame;
+    if (!ConvertResampler(nullptr, 0, true, &frame, error)) return false;
+    if (frame.samples.empty()) {
       resampler_flushed_ = true;
       return false;
     }
-    std::vector<float> samples(static_cast<size_t>(capacity) * output_channels_);
-    uint8_t* output_planes[1] = {reinterpret_cast<uint8_t*>(samples.data())};
-    const int converted = swr_convert(resampler_.get(), output_planes, capacity,
-                                      nullptr, 0);
-    if (converted < 0) {
-      if (error) *error = "swr_convert(flush) failed: " + AvError(converted);
-      return false;
-    }
-    if (converted == 0) {
-      resampler_flushed_ = true;
-      return false;
-    }
-    samples.resize(static_cast<size_t>(converted) * output_channels_);
-    output->samples = std::move(samples);
-    output->sample_rate = output_sample_rate_;
-    output->channels = output_channels_;
-    output->timestamp_us = fallback_us_;
-    const int64_t duration_us = av_rescale_q(converted, AVRational{1, output_sample_rate_},
-                                             AVRational{1, 1000000});
-    fallback_us_ = NextFallbackTimestampUs(fallback_us_, duration_us);
+    *output = std::move(frame);
     return true;
   }
 
@@ -429,16 +578,53 @@ class AudioDecoder {
   FormatContextPtr format_;
   CodecContextPtr codec_;
   SwrContextPtr resampler_;
+  AVChannelLayout input_layout_{};
+  std::deque<AudioFrame> pending_frames_;
   int stream_index_ = -1;
   int input_sample_rate_ = 0;
   int input_channels_ = 0;
   int output_sample_rate_ = 0;
   int output_channels_ = 0;
   int resampler_input_format_ = -1;
-  int64_t fallback_us_ = std::numeric_limits<int64_t>::min();
+  int64_t input_timestamp_origin_us_ = 0;
+  int64_t output_timestamp_origin_us_ = 0;
+  int64_t input_samples_since_origin_ = 0;
+  int64_t output_samples_since_origin_ = 0;
   AVRational stream_time_base_{1, 1000000};
+  bool has_input_timeline_ = false;
+  bool has_output_timeline_ = false;
   bool resampler_flushed_ = false;
   bool eof_ = false;
+};
+
+struct AudioDecoderTestAccess {
+  static void Configure(AudioDecoder* decoder, int input_rate,
+                        int input_channels, int output_rate,
+                        int output_channels) {
+    decoder->input_sample_rate_ = input_rate;
+    decoder->input_channels_ = input_channels;
+    decoder->output_sample_rate_ = output_rate;
+    decoder->output_channels_ = output_channels;
+    decoder->stream_time_base_ = AVRational{1, 1000000};
+  }
+
+  static bool Convert(AudioDecoder* decoder, AVFrame* frame, AudioFrame* output,
+                      std::string* error) {
+    return decoder->ConvertFrame(frame, output, error);
+  }
+
+  static bool PopPending(AudioDecoder* decoder, AudioFrame* output) {
+    return decoder->PopPendingFrame(output);
+  }
+
+  static bool Drain(AudioDecoder* decoder, AudioFrame* output,
+                    std::string* error) {
+    return decoder->DrainResampler(output, error);
+  }
+
+  static SwrContext* Resampler(const AudioDecoder* decoder) {
+    return decoder->resampler_.get();
+  }
 };
 
 class AudioEncoder {
@@ -544,7 +730,7 @@ class AudioEncoder {
       return false;
     }
 
-    int64_t frame_index = 0;
+    int64_t next_pts = 0;
     size_t offset = 0;
     while (offset < samples_.size()) {
       const size_t remaining_samples = samples_.size() - offset;
@@ -567,7 +753,8 @@ class AudioEncoder {
                            channels_, error)) {
         return false;
       }
-      frame->pts = frame_index++;
+      frame->pts = next_pts;
+      next_pts += frame->nb_samples;
       if (!SendFrame(frame.get(), context.get(), format, stream, error)) return false;
       offset += static_cast<size_t>(input_frames) * channels_;
     }

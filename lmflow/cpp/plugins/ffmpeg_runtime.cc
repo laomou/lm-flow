@@ -150,6 +150,7 @@ bool LoadLocked() {
     switch (i) {
       case 0:
         LMFLOW_FFMPEG_RUNTIME_RESOLVE(av_channel_layout_copy)
+        LMFLOW_FFMPEG_RUNTIME_RESOLVE(av_channel_layout_compare)
         LMFLOW_FFMPEG_RUNTIME_RESOLVE(av_channel_layout_default)
         LMFLOW_FFMPEG_RUNTIME_RESOLVE(av_channel_layout_uninit)
         LMFLOW_FFMPEG_RUNTIME_RESOLVE(av_dict_free)
