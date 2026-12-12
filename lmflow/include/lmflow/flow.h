@@ -669,7 +669,10 @@ LMFlowStatus lmflow_graph_start(LMFlowGraph*);
  * 复位后队列/统计/时间戳状态归零;已注入的 side packet 与已注册的 poller/observer
  * 保留 —— 宿主可复用同一 poller 句柄取下一轮输出。 */
 LMFlowStatus lmflow_graph_reset(LMFlowGraph*);
-void lmflow_graph_free(LMFlowGraph*); /* 未结束时先 cancel + wait;正常完成状态保留 */
+/* 释放图句柄:未结束时先 cancel + wait;正常完成状态保留。
+ * 可与其他图 API 调用并发:释放会拒绝之后的新调用,已进入的调用持有内部快照并安全完成。
+ * 句柄是 opaque token,不要解引用;free 后不得再发起新操作(会返回默认值/无效句柄错误)。 */
+void lmflow_graph_free(LMFlowGraph*);
 
 /* ---------- 图输入 ----------
  * 句柄式为热路径推荐用法(免去每包按名字查表);句柄由调用方拥有,须用
@@ -835,7 +838,7 @@ void lmflow_graph_resume(LMFlowGraph*);
 
 /* 图级错误描述。注意 lmflow_last_error() 是**线程局部**的:算子在引擎工作线程上
  * 失败时,其错误文本不会出现在宿主线程的 lmflow_last_error() 里。要拿到那条信息,
- * 用本函数(返回值生命周期至下次对同一 graph 调用本函数)。 */
+ * 用本函数。返回值复制到调用线程的缓冲,生命周期至本线程下次调用本函数,不得 free。 */
 const char* lmflow_graph_last_error(LMFlowGraph*);
 
 /* ---------- 全局水位:内部边与 Poller 队列的统计 ----------

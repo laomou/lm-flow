@@ -1713,5 +1713,95 @@ output_ports: [out]
             self.assertEqual([p.as_int() for p in out], [100, 201], "ts0 selects a, ts1 selects b")
 
 
+class GraphCloseConcurrencyTests(unittest.TestCase):
+    def test_close_after_normal_completion_preserves_poller_eof(self):
+        g = graph(one_node("TDouble"))
+        out = g.add_poller("out")
+        g.start()
+        g.input("in").send(7, ts=0)
+        g.close_all_inputs()
+        g.wait_done(timeout=5.0)
+        self.assertEqual(out.next(timeout=1.0).as_int(), 14)
+        self.assertIsNone(out.next(timeout=1.0))
+
+        g.close()
+
+        self.assertIsNone(out.next(timeout=1.0))
+        self.assertIsNone(out.try_next())
+
+    def test_wait_cancel_and_close_are_safe_when_raced(self):
+        yaml = """
+executors:
+  - { name: cpu, type: ThreadPoolExecutor, num_threads: 1 }
+nodes:
+  - { name: slow, kernel: TCancelSlow, executor: cpu, input_ports: [in], output_ports: [out] }
+input_ports: [in]
+output_ports: [out]
+"""
+        for _ in range(10):
+            CANCEL_STARTED.clear()
+            CANCEL_RELEASE.clear()
+            g = graph(yaml)
+            g.start()
+            g.input("in").send(1, ts=0)
+            self.assertTrue(CANCEL_STARTED.wait(timeout=2.0))
+
+            wait_entered = threading.Event()
+            race_start = threading.Barrier(3)
+            errors = []
+
+            def wait_for_graph():
+                wait_entered.set()
+                try:
+                    g.wait_done(timeout=5.0)
+                except RuntimeError:
+                    # Cancellation is the expected terminal result in this race.
+                    pass
+                except BaseException as error:
+                    errors.append(error)
+
+            def cancel_graph():
+                race_start.wait()
+                try:
+                    g.cancel()
+                except RuntimeError:
+                    # close() may win and reject a call that has not acquired a lease.
+                    pass
+                except BaseException as error:
+                    errors.append(error)
+
+            def close_graph():
+                race_start.wait()
+                try:
+                    g.close()
+                except BaseException as error:
+                    errors.append(error)
+
+            waiter = threading.Thread(target=wait_for_graph, daemon=True)
+            canceller = threading.Thread(target=cancel_graph, daemon=True)
+            closer = threading.Thread(target=close_graph, daemon=True)
+            waiter.start()
+            self.assertTrue(wait_entered.wait(timeout=1.0))
+            # Give wait_done time to enter its GIL-released native call before the race.
+            time.sleep(0.01)
+            canceller.start()
+            closer.start()
+            race_start.wait()
+            try:
+                time.sleep(0.01)
+            finally:
+                # The Python kernel callback is not preemptible; let it return after cancel.
+                CANCEL_RELEASE.set()
+
+            waiter.join(timeout=3.0)
+            canceller.join(timeout=3.0)
+            closer.join(timeout=3.0)
+            self.assertFalse(waiter.is_alive(), "wait_done did not leave during close")
+            self.assertFalse(canceller.is_alive(), "cancel did not leave during close")
+            self.assertFalse(closer.is_alive(), "close deadlocked behind active calls")
+            self.assertEqual(errors, [])
+            g.close()  # idempotent after the concurrent close
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
