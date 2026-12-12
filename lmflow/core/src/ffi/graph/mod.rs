@@ -50,7 +50,11 @@ fn graph_slots() -> &'static Mutex<HashMap<usize, Arc<GraphSlot>>> {
 // synchronization between graph operations and lmflow_graph_free.
 pub(super) fn new_slot() -> *mut LMFlowGraph {
     static NEXT_HANDLE: AtomicUsize = AtomicUsize::new(1);
-    let Ok(handle_id) = NEXT_HANDLE.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1)) else {
+    let Ok(handle_id) = NEXT_HANDLE.fetch_update(
+        Ordering::Relaxed,
+        Ordering::Relaxed,
+        |id| id.checked_add(1),
+    ) else {
         return std::ptr::null_mut();
     };
     let slot = Arc::new(GraphSlot::default());
