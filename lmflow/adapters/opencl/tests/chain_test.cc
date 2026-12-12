@@ -213,7 +213,7 @@ int main() {
     lmflow::ocl::Context::Shared();
   } catch (const std::exception& e) {
     std::printf("skipping: no usable OpenCL device (%s)\n", e.what());
-    return 0;
+    return 77;
   }
 
   std::printf("OclAffine 数值(out = in * scale + shift,对照 CPU 参考):\n");

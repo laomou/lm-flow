@@ -132,7 +132,7 @@ int main() {
     lmflow::ocl::Context::Shared();
   } catch (const std::exception& thrown) {
     std::fprintf(stderr, "skipping: no usable OpenCL device (%s)\n", thrown.what());
-    return EXIT_SUCCESS;
+    return 77;
   }
 
   constexpr int64_t kCount = 1024;
