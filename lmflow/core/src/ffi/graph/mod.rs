@@ -36,7 +36,11 @@ pub struct GraphSlot {
 }
 
 unsafe fn slot_ref<'a>(g: *mut LMFlowGraph) -> Option<&'a GraphSlot> {
-    if g.is_null() { None } else { Some(&*(g as *const GraphSlot)) }
+    if g.is_null() {
+        None
+    } else {
+        Some(&*(g as *const GraphSlot))
+    }
 }
 
 unsafe fn graph_snapshot(g: *mut LMFlowGraph) -> Option<Graph> {
