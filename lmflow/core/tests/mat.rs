@@ -134,6 +134,29 @@ fn roi_preserves_parent_strides_and_checks_bounds() {
 }
 
 #[test]
+fn empty_roi_does_not_form_out_of_allocation_pointers() {
+    let mut buffer = BufferData::new(&[2, 2], lmflow::packet::dtype::U8).unwrap();
+    buffer.bytes = lmflow::AlignedBytes::new(6).unwrap();
+    buffer.strides[0] = 4;
+    let mut mat = Mat::from_buffer(buffer).unwrap();
+    let base = mat.view().unwrap().data();
+    let roi = Roi {
+        x: 2,
+        y: 2,
+        width: 0,
+        height: 0,
+    };
+
+    let empty = mat.roi(roi).unwrap();
+    assert_eq!(empty.shape(), &[0, 0]);
+    assert_eq!(empty.data(), base);
+
+    let empty = mat.roi_mut(roi).unwrap();
+    assert_eq!(empty.shape(), &[0, 0]);
+    assert_eq!(empty.data(), base as *mut _);
+}
+
+#[test]
 fn hwc_roi_keeps_channel_axis_and_strides() {
     let mat = Mat::from_vec(&[2, 3, 2], lmflow::packet::dtype::U8, (0u8..12).collect()).unwrap();
     let roi = mat

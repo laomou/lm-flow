@@ -46,6 +46,7 @@
 #define LMFLOW_OCL_PROFILING 0
 #endif
 
+#include <atomic>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -83,6 +84,32 @@ inline size_t CheckedMultiply(size_t lhs, size_t rhs, const char* what) {
   return lhs * rhs;
 }
 
+template <typename F>
+class ScopeGuard {
+ public:
+  explicit ScopeGuard(F&& fn) : fn_(std::forward<F>(fn)), active_(true) {}
+  ~ScopeGuard() {
+    if (!active_) return;
+    try {
+      fn_();
+    } catch (...) {
+      // Cleanup must never mask the original failure.
+    }
+  }
+  ScopeGuard(const ScopeGuard&) = delete;
+  ScopeGuard& operator=(const ScopeGuard&) = delete;
+  void Dismiss() noexcept { active_ = false; }
+
+ private:
+  F fn_;
+  bool active_;
+};
+
+template <typename F>
+ScopeGuard<F> MakeScopeGuard(F&& fn) {
+  return ScopeGuard<F>(std::forward<F>(fn));
+}
+
 }  // namespace detail
 
 inline void Check(cl_int status, const char* what) {
@@ -102,15 +129,7 @@ class Context {
   Context(const Context&) = delete;
   Context& operator=(const Context&) = delete;
 
-  ~Context() {
-    for (auto& entry : kernels_) clReleaseKernel(entry.second);
-    for (auto& entry : programs_) clReleaseProgram(entry.second);
-    for (const ImageSlot& slot : image_pool_) {
-      if (slot.mem) clReleaseMemObject(slot.mem);  // 池里残余的 buffer
-    }
-    if (queue_) clReleaseCommandQueue(queue_);
-    if (context_) clReleaseContext(context_);
-  }
+  ~Context() { Destroy(); }
 
   /// 进程级单例。首次调用完成平台/设备/上下文/队列的创建。
   static const std::shared_ptr<Context>& Shared() {
@@ -200,8 +219,14 @@ class Context {
   /// 超限时淘汰**容量最小的那一个** —— 有可能正是刚归还的这个,那也对。反过来(无条件丢掉
   /// 新来者、留住已有的那几个)在尺寸单调增长的负载下会让池彻底失效:池被一堆再也匹配不上的
   /// 小 buffer 占满,每个新的大 buffer 一归还就被释放,于是既永不命中、又白占着设备内存。
-  void RecycleImageLocked(const ImageSlot& slot) {
-    image_pool_.push_back(slot);
+  void RecycleImageLocked(const ImageSlot& slot) noexcept {
+    try {
+      image_pool_.push_back(slot);
+    } catch (...) {
+      // Image retirement is noexcept: if pooling cannot record the slot, release it now.
+      clReleaseMemObject(slot.mem);
+      return;
+    }
     pool_bytes_ += slot.capacity;
     while (image_pool_.size() > kMaxPooledSlots || pool_bytes_ > kMaxPooledBytes) {
       size_t smallest = 0;
@@ -234,24 +259,28 @@ class Context {
       cl_int status = CL_SUCCESS;
       program = clCreateProgramWithSource(context_, 1, &text, &length, &status);
       Check(status, "clCreateProgramWithSource");
+      auto program_guard = detail::MakeScopeGuard([&program]() { clReleaseProgram(program); });
       status = clBuildProgram(program, 1, &device_, nullptr, nullptr, nullptr);
       if (status != CL_SUCCESS) {
         std::string log = BuildLog(program);
-        clReleaseProgram(program);
         throw std::runtime_error("flow/ocl: clBuildProgram failed: " + log);
       }
       programs_.emplace(source, program);
+      program_guard.Dismiss();  // The cache now owns the program.
     }
 
     cl_int status = CL_SUCCESS;
     cl_kernel kernel = clCreateKernel(program, entry.c_str(), &status);
     Check(status, "clCreateKernel");
+    auto kernel_guard = detail::MakeScopeGuard([&kernel]() { clReleaseKernel(kernel); });
     kernels_.emplace(key, kernel);
+    kernel_guard.Dismiss();  // The cache now owns the kernel.
     return kernel;
   }
 
  private:
   Context() {
+    auto cleanup = detail::MakeScopeGuard([this]() { Destroy(); });
     cl_uint platform_count = 0;
     Check(clGetPlatformIDs(0, nullptr, &platform_count), "clGetPlatformIDs");
     if (platform_count == 0) throw std::runtime_error("flow/ocl: no OpenCL platform");
@@ -293,6 +322,23 @@ class Context {
       unified = CL_FALSE;  // 读不到就按「非统一」处理:退回拷贝路径永远是安全的那一侧
     }
     host_unified_ = unified == CL_TRUE;
+    cleanup.Dismiss();
+  }
+
+  void Destroy() noexcept {
+    for (auto& entry : kernels_) clReleaseKernel(entry.second);
+    kernels_.clear();
+    for (auto& entry : programs_) clReleaseProgram(entry.second);
+    programs_.clear();
+    for (const ImageSlot& slot : image_pool_) {
+      if (slot.mem) clReleaseMemObject(slot.mem);
+    }
+    image_pool_.clear();
+    pool_bytes_ = 0;
+    if (queue_) clReleaseCommandQueue(queue_);
+    queue_ = nullptr;
+    if (context_) clReleaseContext(context_);
+    context_ = nullptr;
   }
 
   static std::string BuildLog(cl_program program) {
@@ -419,6 +465,8 @@ class Image {
   bool host_mapped() const { return host_mapped_; }
   /// 生产者同步点;可能为 null(表示无需等待)。
   cl_event ready() const { return ready_; }
+  /// 映射释放失败时禁止把仍被映射的 buffer 归还池,只能直接释放 cl_mem。
+  void DisableRecycling() const noexcept { recycle_on_reset_.store(false, std::memory_order_relaxed); }
 
   /// 生产这个 Image 的那次 GPU 命令的**执行**耗时(纳秒)。
   ///
@@ -462,25 +510,39 @@ class Image {
   }
 
  private:
-  void Reset() {
+  void Reset() noexcept {
     // clReleaseEvent 在命令仍在飞行时调用是安全的:OpenCL 对事件引用计数,已入队的命令
     // 自己持有引用。
-    if (ready_) clReleaseEvent(ready_);
-    // 计算 buffer 池化:把 mem **归还池复用**而非 clReleaseMemObject。阶段 0 注释说「池化
-    // 需要归还晚于同步点完成」—— 本 adapter 的队列是 in-order 的单一队列:归还的 buffer
-    // 被新 Image 复用时,新生产者的入队必然排在所有旧消费者命令之后,于是该前提由队列排序
-    // 天然保证,无需主机等待。池满则照旧释放。
-    if (mem_ && context_) {
-      Context::ImageSlot slot;
-      slot.mem = mem_;
-      slot.capacity = capacity_;  // 真实创建大小,**不是** byte_size()(见 ImageSlot 注释)
-      slot.flags = flags_;
-      std::lock_guard<std::mutex> guard(context_->pool_mutex());
-      context_->RecycleImageLocked(slot);
-      mem_ = nullptr;
-    }
+    cl_event ready = ready_;
     ready_ = nullptr;
-    context_.reset();
+    if (ready) clReleaseEvent(ready);
+
+    // 先摘除所有权,再尝试归还池。任何锁/分配失败都必须走直接释放,且只能释放一次。
+    cl_mem mem = mem_;
+    mem_ = nullptr;
+    std::shared_ptr<Context> context = std::move(context_);
+    if (mem) {
+      if (context && recycle_on_reset_.load(std::memory_order_relaxed)) {
+        Context::ImageSlot slot;
+        slot.mem = mem;
+        slot.capacity = capacity_;  // 真实创建大小,**不是** byte_size()(见 ImageSlot 注释)
+        slot.flags = flags_;
+        try {
+          std::lock_guard<std::mutex> guard(context->pool_mutex());
+          context->RecycleImageLocked(slot);
+        } catch (...) {
+          clReleaseMemObject(mem);
+        }
+      } else {
+        clReleaseMemObject(mem);
+      }
+    }
+    capacity_ = 0;
+    flags_ = 0;
+    dtype_ = 0;
+    ndim_ = 0;
+    host_mapped_ = false;
+    recycle_on_reset_.store(true, std::memory_order_relaxed);
   }
 
   void MoveFrom(Image&& other) noexcept {
@@ -492,12 +554,15 @@ class Image {
     host_mapped_ = other.host_mapped_;
     capacity_ = other.capacity_;
     flags_ = other.flags_;
+    recycle_on_reset_.store(other.recycle_on_reset_.load(std::memory_order_relaxed),
+                            std::memory_order_relaxed);
     for (int i = 0; i < kMaxNdim; ++i) shape_[i] = other.shape_[i];
     other.mem_ = nullptr;
     other.ready_ = nullptr;
     other.capacity_ = 0;
     other.flags_ = 0;
     other.ndim_ = 0;
+    other.recycle_on_reset_.store(true, std::memory_order_relaxed);
   }
 
   std::shared_ptr<Context> context_;
@@ -509,6 +574,7 @@ class Image {
   /// 本 buffer 的真实创建字节数与生效 flags —— 归还池时按它们记录,复用据此匹配。
   size_t capacity_ = 0;
   cl_mem_flags flags_ = 0;
+  mutable std::atomic<bool> recycle_on_reset_{true};
   int64_t shape_[kMaxNdim] = {0, 0, 0, 0};
 };
 
@@ -575,10 +641,14 @@ inline void ReleaseMappedHandoff(void* user_data) {
     // 对象还活着,不保证没人去**写**它 —— 而 owner 析构时这块 buffer 是归还池、随后可能被
     // 一个新 Image 拿去当输出。真正的保证是单一 in-order 队列的排序:unmap 在此处先入队,
     // 新生产者的入队必然排在它之后,故 unmap 必然先执行完。见 Image::Reset。
-    clEnqueueUnmapMemObject(state->context->queue(), state->mem, state->mapped, 0, nullptr,
-                            nullptr);
+    const cl_int status = clEnqueueUnmapMemObject(
+        state->context->queue(), state->mem, state->mapped, 0, nullptr, nullptr);
+    if (status != CL_SUCCESS) {
+      // A failed unmap may leave the mapping active. Never return that buffer to the pool.
+      if (const Image* image = state->owner.TryGet<Image>()) image->DisableRecycling();
+    }
   }
-  delete state;  // owner 在此析构 —— cl_mem 归还池、cl_event 释放
+  delete state;  // owner 在此析构 —— cl_mem 归还池或直接释放、cl_event 释放
 }
 
 }  // namespace detail
@@ -627,6 +697,13 @@ inline Packet DownloadMapped(Packet image_packet) {
   void* mapped = clEnqueueMapBuffer(context->queue(), mem, CL_TRUE, CL_MAP_READ, 0, bytes,
                                     wait ? 1 : 0, wait ? &wait : nullptr, nullptr, &status);
   Check(status, "clEnqueueMapBuffer");
+  auto unmap_guard = detail::MakeScopeGuard([&]() {
+    const cl_int unmap_status =
+        clEnqueueUnmapMemObject(context->queue(), mem, mapped, 0, nullptr, nullptr);
+    if (unmap_status != CL_SUCCESS) {
+      if (const Image* image = image_packet.TryGet<Image>()) image->DisableRecycling();
+    }
+  });
 
   LMFlowBuffer view{};
   view.data = mapped;
@@ -641,10 +718,15 @@ inline Packet DownloadMapped(Packet image_packet) {
   view.flags = LMFLOW_BUF_FLAG_READONLY;
 
   auto* state = new detail::MappedHandoff{context, mem, mapped, std::move(image_packet)};
+  unmap_guard.Dismiss();  // The handoff now owns the mapping.
   Packet adopted = Packet::AdoptBuffer(view, detail::ReleaseMappedHandoff, state);
   if (adopted.IsEmpty()) {
     // 契约:失败时 release_fn 不会被调用,所有权仍归我们,自己收拾干净。
-    clEnqueueUnmapMemObject(context->queue(), mem, mapped, 0, nullptr, nullptr);
+    const cl_int unmap_status =
+        clEnqueueUnmapMemObject(context->queue(), mem, mapped, 0, nullptr, nullptr);
+    if (unmap_status != CL_SUCCESS) {
+      if (const Image* image = state->owner.TryGet<Image>()) image->DisableRecycling();
+    }
     state->mapped = nullptr;
     delete state;
     throw std::runtime_error("flow/ocl: lmflow_packet_adopt_buffer rejected the mapped view");
@@ -682,6 +764,16 @@ struct DispatchSpec {
 template <typename SetArgs>
 inline Image Enqueue(const Image& input, const DispatchSpec& spec, const std::string& source,
                      const std::string& entry, SetArgs&& set_args) {
+  if (spec.work_dim < 0 || spec.work_dim > 3) {
+    throw std::invalid_argument("flow/ocl: DispatchSpec.work_dim must be within [0, 3]");
+  }
+  if (spec.work_dim != 0) {
+    for (int i = 0; i < spec.work_dim; ++i) {
+      if (spec.global[i] == 0) {
+        throw std::invalid_argument("flow/ocl: DispatchSpec.global work sizes must be positive");
+      }
+    }
+  }
   const std::shared_ptr<Context>& context = input.context();
   int64_t shape[kMaxNdim] = {0, 0, 0, 0};
   const int out_ndim = spec.ndim != 0 ? spec.ndim : input.ndim();

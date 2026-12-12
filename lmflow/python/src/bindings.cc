@@ -53,6 +53,17 @@ namespace {
   throw py::error_already_set();
 }
 
+int64_t timeout_milliseconds(double timeout) {
+  const double milliseconds = timeout * 1000.0;
+  // INT64_MAX rounds to 2^63 as a double, so the upper bound must be exclusive.
+  if (!std::isfinite(timeout) || timeout < 0.0 || !std::isfinite(milliseconds) ||
+      milliseconds >= -static_cast<double>(std::numeric_limits<int64_t>::min())) {
+    throw py::value_error(
+        "timeout must be finite, non-negative, and representable in milliseconds");
+  }
+  return static_cast<int64_t>(milliseconds);
+}
+
 /// LMFLOW_ERR_KERNEL 的载体,由模块初始化处注册成 `lmflow.KernelError`。
 ///
 /// 派生自 `std::runtime_error` 是刻意的:Python 侧 KernelError 派生自 RuntimeError,
@@ -764,7 +775,7 @@ class Poller {
     if (!h) return py::none();
     LMFlowPacket out{};
     if (timeout.has_value()) {
-      auto ms = static_cast<int64_t>(*timeout * 1000.0);
+      const auto ms = timeout_milliseconds(*timeout);
       LMFlowStatus st;
       {
         py::gil_scoped_release unlock;
@@ -1009,25 +1020,27 @@ class Graph {
 
   /// 等待图跑完。阻塞 → 释放 GIL。
   void wait_done(std::optional<double> timeout) {
+    const auto timeout_ms = timeout ? std::optional<int64_t>(timeout_milliseconds(*timeout))
+                                    : std::nullopt;
     auto call = acquire_call();
     LMFlowStatus st;
     {
       py::gil_scoped_release unlock;
-      st = timeout.has_value()
-               ? lmflow_graph_wait_done_timeout(call.get(), static_cast<int64_t>(*timeout * 1000.0))
-               : lmflow_graph_wait_done(call.get());
+      st = timeout_ms ? lmflow_graph_wait_done_timeout(call.get(), *timeout_ms)
+                      : lmflow_graph_wait_done(call.get());
     }
     check(st, "wait_done");
   }
 
   void wait_until_idle(std::optional<double> timeout) {
+    const auto timeout_ms = timeout ? std::optional<int64_t>(timeout_milliseconds(*timeout))
+                                    : std::nullopt;
     auto call = acquire_call();
     LMFlowStatus st;
     {
       py::gil_scoped_release unlock;
-      st = timeout.has_value()
-               ? lmflow_graph_wait_until_idle_timeout(call.get(), static_cast<int64_t>(*timeout * 1000.0))
-               : lmflow_graph_wait_until_idle(call.get());
+      st = timeout_ms ? lmflow_graph_wait_until_idle_timeout(call.get(), *timeout_ms)
+                      : lmflow_graph_wait_until_idle(call.get());
     }
     check(st, "wait_until_idle");
   }
