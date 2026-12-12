@@ -875,6 +875,43 @@ fn adopt_buffer_is_zero_copy_and_releases_after_last_clone() {
 }
 
 #[test]
+fn packet_clone_is_safe_when_shared_across_threads() {
+    unsafe {
+        let mut original = lmflow_packet_from_i64(42, 7);
+        const THREADS: usize = 16;
+        const CLONES_PER_THREAD: usize = 128;
+        let mut workers = Vec::new();
+
+        for _ in 0..THREADS {
+            let source = original;
+            workers.push(std::thread::spawn(move || {
+                let mut clones = Vec::with_capacity(CLONES_PER_THREAD);
+                for _ in 0..CLONES_PER_THREAD {
+                    let clone = lmflow_packet_clone(&source);
+                    assert!(!clone.owner.is_null(), "{}", last_error());
+                    clones.push(clone);
+                }
+                for mut clone in clones {
+                    let mut value = 0i64;
+                    assert!(lmflow_packet_as_i64(&clone, &mut value));
+                    assert_eq!(value, 42);
+                    lmflow_packet_drop(&mut clone);
+                }
+            }));
+        }
+
+        for worker in workers {
+            worker.join().unwrap();
+        }
+        let mut value = 0i64;
+        assert!(lmflow_packet_as_i64(&original, &mut value));
+        assert_eq!(value, 42);
+        lmflow_packet_drop(&mut original);
+        assert!(original.owner.is_null());
+    }
+}
+
+#[test]
 fn adopted_buffer_final_release_may_run_on_another_thread() {
     unsafe {
         let (source, user_data, releases) = adopted_u8_buffer(

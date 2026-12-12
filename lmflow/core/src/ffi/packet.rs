@@ -148,10 +148,12 @@ pub unsafe extern "C" fn lmflow_packet_clone(pkt: *const LMFlowPacket) -> LMFlow
             );
             return LMFlowPacket::default();
         }
-        let arc = Arc::from_raw(src.owner as *const PacketBody);
-        let cloned = arc.clone();
-        // 原来的那份引用仍属调用方,不能在此释放
-        let _ = Arc::into_raw(arc);
+        // The caller's owned reference must remain untouched. Increment the strong
+        // count first, then reconstruct only the newly-created reference. This is
+        // safe when multiple threads clone the same immutable LMFlowPacket concurrently.
+        let owner = src.owner as *const PacketBody;
+        Arc::increment_strong_count(owner);
+        let cloned = Arc::from_raw(owner);
         LMFlowPacket {
             payload: cloned.payload.data_ptr(),
             type_id: cloned.payload.type_id(),
